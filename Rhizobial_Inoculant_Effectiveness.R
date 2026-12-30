@@ -362,9 +362,6 @@ weight_emm_LH <- emmeans(res_weight_LH, ~ Treatment)
 pairs(weight_emm_LH, adjust="BH")
 
 ###########################################################################################
-AvgIndArea <- AvgIndArea %>%
-  mutate(EthPPM_per_mg = EthPPM_per_g / 1000)
-
 summary_table4 <- AvgIndArea %>%
   group_by(Treatment, Species) %>%
   summarise(
@@ -783,6 +780,259 @@ ggplot(data = Flowers3,
         axis.ticks.length = unit(0.1, "inch"))
 
 
+#######################################################################################################
+#### VIOLIN PLOTS ####
+# -------------------- SETTINGS --------------------
+fig_dir <- "C:/Users/alyoung6/UNCG/Dissertation/Legume Research/Projects/Inoculant Effectiveness Greenhouse Exp - Summer 2024/Results/Figures"
+fig_width <- 1800
+fig_height <- 1600
+fig_dpi <- 96
+my_colors <- c("Control" = "#704020", "S1" = "#8B8C64", "S3" = "#d17200")
+treatment_levels <- c("Control", "S1", "S3")
+
+# Install these packages once if needed:
+# install.packages(c("ggplot2", "emmeans", "multcompView"))
+library(ggplot2)
+for (pkg in c("emmeans", "multcompView")) {
+  if (!requireNamespace(pkg, quietly = TRUE)) {
+    stop("Install the required package first: ", pkg)
+  }
+}
+
+# ASCII-only expression() labels avoid Windows encoding errors.
+axis_labels <- list(
+  NoduleNumber = expression("Nodule number (no. plant"^{-1} * ")"),
+  TotalNoduleWeight = expression("Nodule biomass (g plant"^{-1} * ")"),
+  AvgEthPPM = "Plant-level nitrogenase activity (ppm)",
+  EthPPM_per_g = expression("Normalized nitrogenase activity (ppm g"^{-1} * ")"),
+  ANPP = expression("Shoot biomass (g plant"^{-1} * ")"),
+  BNPP = expression("Root biomass (g plant"^{-1} * ")"),
+  PercN = "Leaf tissue N concentration (%)",
+  ANPP_BNPP_ratio = "Shoot:root ratio",
+  Soil_NO3 = "Soil nitrate (ppm)",
+  Soil_NH4 = "Soil ammonium (ppm)"
+)
+
+# This table preserves the original individual panel settings.
+# y_Control, y_Host, y_Vigna = preferred significance-letter heights.
+# ymax = preferred top of y-axis; NA = automatic.
+# accuracy = y tick-label decimal accuracy; NA = automatic.
+# Letter identities are computed from the ANOVAs, not typed manually.
+panel_settings <- read.table(text = "
+species|variable|filename|model|y_Control|y_Host|y_Vigna|ymax|accuracy|breaks
+BA|NoduleNumber|BANodNum.png|res_nod_BA|20|48|43|50|NA|auto
+CN|NoduleNumber|CNNodNum.png|res_nod_CN|26|105|83|NA|NA|auto
+LH|NoduleNumber|LHNodNum.png|res_nod_LH|27|52|55|60|NA|auto
+BA|TotalNoduleWeight|NodWTBA.png|res_weight_BA|0.06|0.09|0.045|NA|0.01|auto
+CN|TotalNoduleWeight|NodWTCN.png|res_weight_CN|0.03|0.10|0.10|NA|0.01|auto
+LH|TotalNoduleWeight|NodWTLH.png|res_weight_LH|0.03|0.07|0.073|NA|0.01|auto
+BA|AvgEthPPM|BAPlantNitAct.png|res_EthPPM_BA|20|160|45|NA|NA|auto
+CN|AvgEthPPM|CNPlantNitAct.png|res_EthPPM_CN|15|110|90|NA|NA|auto
+LH|AvgEthPPM|LHPlantNitAct.png|res_EthPPM_LH|15|165|70|NA|NA|auto
+BA|EthPPM_per_g|BANormNitAct.png|res_EthPPM_per_g_BA|350|3100|2800|NA|NA|auto
+CN|EthPPM_per_g|CNNormNitAct.png|res_EthPPM_per_g_CN|NA|NA|NA|NA|NA|auto
+LH|EthPPM_per_g|LHNormNitAct.png|res_EthPPM_per_g_LH|1100|3300|1700|NA|NA|auto
+BA|ANPP|BAANPP.png|res_anpp_BA|0.175|0.4|0.275|NA|NA|auto
+CN|ANPP|CNANPP.png|res_anpp_CN|0.085|0.27|0.3|NA|NA|auto
+LH|ANPP|LHANPP.png|res_anpp_LH|0.17|0.385|0.415|NA|NA|auto
+BA|BNPP|BABNPP.png|res_bnpp_BA|1.25|1.250|0.5|1.25|NA|auto
+CN|BNPP|CNBNPP.png|res_bnpp_CN|0.3|0.4|0.65|NA|NA|auto
+LH|BNPP|LHBNPP.png|res_bnpp_LH|0.175|0.3|0.35|NA|NA|auto
+BA|PercN|BALeafN.png|res_PercN_BA|3.3|4.45|4.3|5|NA|auto
+CN|PercN|CNLeaf.png|res_PercN_CN|3.6|5.5|4.9|NA|NA|auto
+LH|PercN|LHLeaf.png|res_PercN_LH|3.4|3.2|3.3|NA|NA|auto
+BA|ANPP_BNPP_ratio|BARatio.png|res_ratio_BA|3.3|8.5|10|10|NA|ratio
+CN|ANPP_BNPP_ratio|CNRatio.png|res_ratio_CN|1.8|3.4|3.4|NA|NA|auto
+LH|ANPP_BNPP_ratio|LHRatio.png|res_ratio_LH|NA|NA|NA|NA|NA|auto
+BA|Soil_NO3|BANO3.png|res_NO3_BA|1.00|1.10|1.14|1.25|0.01|auto
+CN|Soil_NO3|CNNO3.png|res_NO3_CN|0.7|1.15|1.05|1.25|0.01|auto
+LH|Soil_NO3|LHNO3.png|res_NO3_LH|1.15|1.15|1.25|1.25|0.01|auto
+BA|Soil_NH4|BANH4.png|res_NH4_BA|3.7|4.40|5.6|6|0.1|ammonium_BA
+CN|Soil_NH4|CNNH4.png|res_NH4_CN|5.25|4.65|4.77|6|0.1|auto
+LH|Soil_NH4|LHNH4.png|res_NH4_LH|NA|NA|NA|4|0.1|auto
+", header = TRUE, sep = "|", stringsAsFactors = FALSE,
+                             strip.white = TRUE, na.strings = "NA")
+
+# -------------------- SHARED THEME --------------------
+panel_theme <- function(variable) {
+  theme(
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank(),
+    panel.background = element_blank(),
+    axis.line = element_line(colour = "black"),
+    text = element_text(size = 65),
+    axis.title.y = element_text(
+      size = if (variable %in% c("AvgEthPPM", "EthPPM_per_g")) 55 else 65
+    ),
+    axis.text.x = element_text(size = 70),
+    axis.text.y = element_text(size = 70),
+    legend.position = "none",
+    axis.ticks.length = grid::unit(0.1, "inch")
+  )
+}
+
+get_panel_settings <- function(sp, variable) {
+  setting <- panel_settings[panel_settings$species == sp &
+                              panel_settings$variable == variable, , drop = FALSE]
+  if (nrow(setting) != 1) stop("Unknown species/response combination: ", sp, " ", variable)
+  setting
+}
+
+# -------------------- AUTOMATIC SIGNIFICANCE LETTERS --------------------
+get_panel_letters <- function(sp, variable) {
+  setting <- get_panel_settings(sp, variable)
+  if (!exists(setting$model, envir = .GlobalEnv, inherits = FALSE)) {
+    stop("Fit the final ANOVA first: ", setting$model)
+  }
+  model <- get(setting$model, envir = .GlobalEnv)
+  p_anova <- summary(model)[[1]][1, "Pr(>F)"]
+  
+  if (!is.finite(p_anova)) stop("Could not obtain omnibus ANOVA p-value: ", setting$model)
+  # Omit letters if the overall effect is not significant.
+  if (p_anova >= 0.05) {
+    return(setNames(rep("", length(treatment_levels)), treatment_levels))
+  }
+  
+  emm <- emmeans::emmeans(model, ~ Treatment)
+  emm_results <- as.data.frame(emm)
+  # Order letters from lower to higher estimated treatment means.
+  ordered_treatments <- as.character(
+    emm_results$Treatment[order(emm_results$emmean)]
+  )
+  if (!setequal(ordered_treatments, treatment_levels)) {
+    stop("Model does not contain the expected treatment levels: ", setting$model)
+  }
+  
+  pairs <- as.data.frame(emmeans::contrast(emm, method = "pairwise", adjust = "BH"))
+  pmat <- matrix(1, nrow = length(ordered_treatments),
+                 ncol = length(ordered_treatments),
+                 dimnames = list(ordered_treatments, ordered_treatments))
+  for (i in seq_len(nrow(pairs))) {
+    tr <- strsplit(as.character(pairs$contrast[i]), " - ", fixed = TRUE)[[1]]
+    if (length(tr) != 2 || !all(tr %in% ordered_treatments) ||
+        !is.finite(pairs$p.value[i])) {
+      stop("Could not parse pairwise comparison: ", pairs$contrast[i])
+    }
+    pmat[tr[1], tr[2]] <- pairs$p.value[i]
+    pmat[tr[2], tr[1]] <- pairs$p.value[i]
+  }
+  
+  # Directly use the BH-adjusted p-values, avoiding CI adjustment warnings.
+  labs <- multcompView::multcompLetters(pmat, threshold = 0.05)$Letters
+  labs[treatment_levels]
+}
+
+# -------------------- MAKE ANY INDIVIDUAL PANEL --------------------
+make_panel <- function(sp, variable) {
+  setting <- get_panel_settings(sp, variable)
+  data_source <- if (variable %in% c("AvgEthPPM", "EthPPM_per_g")) {
+    AvgIndArea
+  } else {
+    data2
+  }
+  
+  # Preserve CN's existing trailing-space convention and remove only non-finite values.
+  keep <- trimws(as.character(data_source$Species)) == sp &
+    is.finite(data_source[[variable]]) &
+    as.character(data_source$Treatment) %in% treatment_levels
+  df <- data_source[!is.na(keep) & keep, , drop = FALSE]
+  df$Treatment <- factor(as.character(df$Treatment), levels = treatment_levels)
+  if (!all(treatment_levels %in% as.character(df$Treatment))) {
+    stop("Missing treatment data: ", sp, " ", variable)
+  }
+  
+  # Raw observations and raw arithmetic means; jitter only along x.
+  p <- ggplot(df, aes(x = Treatment, y = .data[[variable]], fill = Treatment)) +
+    geom_violin(trim = TRUE, alpha = 0.5) +
+    geom_point(position = position_jitter(width = 0.15, height = 0, seed = 2026),
+               shape = 21, size = 8, stroke = 1, color = "black", alpha = 0.8) +
+    stat_summary(fun = mean, geom = "point", shape = 23, size = 8,
+                 fill = "black", color = "black") +
+    ylab(axis_labels[[variable]]) +
+    xlab("Inoculation Treatment") +
+    scale_fill_manual(values = my_colors) +
+    scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) +
+    panel_theme(variable)
+  
+  # Preserve original rounding and selected tick breaks.
+  y_labels <- if (is.na(setting$accuracy)) waiver() else
+    scales::label_number(accuracy = setting$accuracy)
+  y_breaks <- switch(setting$breaks,
+                     ratio = c(0, 3, 6, 9),
+                     ammonium_BA = 0:5,
+                     auto = waiver())
+  p <- p + scale_y_continuous(labels = y_labels, breaks = y_breaks)
+  
+  # Preserve preferred manual annotation heights; move a letter up only if a
+  # real observation would overlap it. Use an automatic height if none is supplied.
+  labs <- get_panel_letters(sp, variable)
+  y_max_by_treatment <- tapply(df[[variable]], df$Treatment, max)
+  data_range <- range(df[[variable]])
+  gap <- max(diff(data_range) * 0.04, abs(data_range[2]) * 0.01, 1e-8)
+  preferred_y <- as.numeric(unlist(setting[1, c("y_Control", "y_Host", "y_Vigna")],
+                                   use.names = FALSE))
+  letter_y <- ifelse(is.na(preferred_y),
+                     unname(y_max_by_treatment[treatment_levels]) + gap,
+                     pmax(preferred_y, unname(y_max_by_treatment[treatment_levels]) + gap))
+  lab_data <- data.frame(
+    Treatment = factor(treatment_levels, levels = treatment_levels),
+    y = letter_y,
+    label = unname(labs)
+  )
+  lab_data <- lab_data[nzchar(lab_data$label), , drop = FALSE]
+  if (nrow(lab_data)) {
+    p <- p + geom_text(data = lab_data, aes(x = Treatment, y = y, label = label),
+                       inherit.aes = FALSE, size = 25)
+  }
+  
+  # Coordinate limits zoom the display without changing the plotted density
+  # or means. Expand any original preferred limit that would hide a real point.
+  if (!is.na(setting$ymax)) {
+    upper <- max(c(setting$ymax, data_range[2], lab_data$y))
+    lower <- min(0, data_range[1])
+    p <- p + coord_cartesian(ylim = c(lower, upper))
+  }
+  
+  p
+}
+
+# -------------------- EXPORT --------------------
+save_panels <- function(species = c("BA", "CN", "LH"),
+                        variables = names(axis_labels),
+                        folder = fig_dir,
+                        overwrite = FALSE) {
+  dir.create(folder, recursive = TRUE, showWarnings = FALSE)
+  selected <- panel_settings[panel_settings$species %in% species &
+                               panel_settings$variable %in% variables, , drop = FALSE]
+  if (!nrow(selected)) stop("No matching panels selected.")
+  for (i in seq_len(nrow(selected))) {
+    setting <- selected[i, ]
+    path <- file.path(folder, setting$filename)
+    if (file.exists(path) && !overwrite) {
+      message("Skipped existing file: ", path, " (set overwrite = TRUE to replace)")
+      next
+    }
+    p <- make_panel(setting$species, setting$variable)
+    ggsave(filename = path, plot = p,
+           width = fig_width, height = fig_height, units = "px",
+           dpi = fig_dpi, bg = "white")
+    message("Saved: ", path)
+  }
+  invisible(normalizePath(folder, mustWork = TRUE))
+}
+
+# Generate and save all 30 panels
+save_panels(overwrite = TRUE)
+
+
+
+
+
+
+
+
+
+
 
 
 ############### VIOLIN PLOTS ########################################################################
@@ -796,7 +1046,7 @@ ggplot(data = subset(data2, Species == "BA"),
        aes(x = Treatment, y = NoduleNumber , fill = Treatment)) +
   geom_violin(trim = TRUE, alpha = 0.5)+
   geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  ylab("Nodule Number (no. plant⁻¹)") +
+  ylab("Nodule number (no. plant⁻¹)") +
   xlab("Inoculation Treatment")+
   stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
   scale_fill_manual(values = my_colors) +
@@ -820,7 +1070,7 @@ ggplot(data = subset(data2, Species == "CN "),
        aes(x = Treatment, y = NoduleNumber, fill = Treatment)) +
   geom_violin(trim = TRUE, alpha = 0.5)+
   geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  ylab("Nodule Number (no. plant⁻¹)") +
+  ylab("Nodule number (no. plant⁻¹)") +
   xlab("Inoculation Treatment")+
   stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
   scale_fill_manual(values = my_colors) +
@@ -843,7 +1093,7 @@ ggplot(data = subset(data2, Species == "LH"),
        aes(x = Treatment, y = NoduleNumber, fill = Treatment)) +
   geom_violin(trim = TRUE, alpha = 0.5)+
   geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  ylab("Nodule Number (no. plant⁻¹)") +
+  ylab("Nodule number (no. plant⁻¹)") +
   xlab("Inoculation Treatment")+
   stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
   scale_fill_manual(values = my_colors) +
@@ -868,7 +1118,7 @@ ggplot(data = subset(data2, Species == "BA"),
        aes(x = Treatment, y = TotalNoduleWeight, fill = Treatment)) +
   geom_violin(trim = TRUE, alpha = 0.5)+
   geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  ylab("Nodule Biomass (g plant⁻¹)") +
+  ylab("Nodule biomass (g plant⁻¹)") +
   xlab("Inoculation Treatment")+
   stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
   scale_fill_manual(values = my_colors) +
@@ -893,7 +1143,7 @@ ggplot(data = subset(data2, Species == "CN "),
        aes(x = Treatment, y = TotalNoduleWeight, fill = Treatment)) +
   geom_violin(trim = TRUE, alpha = 0.5)+
   geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  ylab("Nodule Biomass (g plant⁻¹)") +
+  ylab("Nodule biomass (g plant⁻¹)") +
   xlab("Inoculation Treatment")+
   stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
   scale_fill_manual(values = my_colors) +
@@ -915,9 +1165,9 @@ ggplot(data = subset(data2, Species == "CN "),
 # LH #
 ggplot(data = subset(data2, Species == "LH"), 
        aes(x = Treatment, y = TotalNoduleWeight, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
+  geom_violin(trim = TRUE, alpha = 0.5) +
   geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  ylab("Nodule Biomass (g plant⁻¹)") +
+  ylab("Nodule biomass (g plant⁻¹)") +
   xlab("Inoculation Treatment")+
   stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
   scale_fill_manual(values = my_colors) +
@@ -941,7 +1191,7 @@ ggplot(data = subset(data2, Species == "LH"),
 # BA #
 ggplot(data = subset(AvgIndArea, Species == "BA"),
        aes(x = Treatment, y = AvgEthPPM, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
+  geom_violin(trim = TRUE, alpha = 0.5) +
   geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
   stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
   ylab("Plant-level nitrogenase activity (ppm)") +
@@ -965,7 +1215,7 @@ ggplot(data = subset(AvgIndArea, Species == "BA"),
 # CN #
 ggplot(data = subset(AvgIndArea, Species == "CN "),
        aes(x = Treatment, y = AvgEthPPM, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
+  geom_violin(trim = TRUE, alpha = 0.5) +
   geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
   stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
   ylab("Plant-level nitrogenase activity (ppm)") +
@@ -1094,15 +1344,9 @@ ggplot(data = subset(AvgIndArea, Species == "LH" & is.finite(EthPPM_per_g)),
 # BA #
 ggplot(data = subset(data2, Species == "BA"), 
        aes(x = Treatment, y = ANPP, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
-  geom_jitter(
-    width = 0.15,
-    height = 0,
-    shape = 21,
-    size = 8,
-    stroke = 1,
-    color = "black",
-    alpha = 0.8) +    ylab("Shoot Biomass (g)") +
+  geom_violin(trim = TRUE, alpha = 0.5) +
+  geom_jitter(width = 0.15, height = 0, shape = 21, size = 8, stroke = 1, color = "black", alpha = 0.8) +    
+  ylab("Shoot biomass (g)") +
   xlab("Inoculation Treatment")+
   stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
   scale_fill_manual(values = my_colors) +
@@ -1123,9 +1367,9 @@ ggplot(data = subset(data2, Species == "BA"),
 # CN #
 ggplot(data = subset(data2, Species == "CN "), 
        aes(x = Treatment, y = ANPP, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
+  geom_violin(trim = TRUE, alpha = 0.5) +
   geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  ylab("Shoot Biomass (g)") +
+  ylab("Shoot biomass (g)") +
   xlab("Inoculation Treatment")+
   stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
   scale_fill_manual(values = my_colors) +
@@ -1146,9 +1390,9 @@ ggplot(data = subset(data2, Species == "CN "),
 # LH #
 ggplot(data = subset(data2, Species == "LH"), 
        aes(x = Treatment, y = ANPP, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
+  geom_violin(trim = TRUE, alpha = 0.5) +
   geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  ylab("Shoot Biomass (g)") +
+  ylab("Shoot biomass (g)") +
   xlab("Inoculation Treatment")+
   stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
   scale_fill_manual(values = my_colors) +
@@ -1171,9 +1415,9 @@ ggplot(data = subset(data2, Species == "LH"),
 # BA #
 ggplot(data = subset(data2, Species == "BA"), 
        aes(x = Treatment, y = BNPP, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
+  geom_violin(trim = TRUE, alpha = 0.5) +
   geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  ylab("Root Biomass (g)") +
+  ylab("Root biomass (g)") +
   xlab("Inoculation Treatment")+
   stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
   scale_fill_manual(values = my_colors) +
@@ -1195,9 +1439,9 @@ ggplot(data = subset(data2, Species == "BA"),
 # CN #
 ggplot(data = subset(data2, Species == "CN "), 
        aes(x = Treatment, y = BNPP, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
+  geom_violin(trim = TRUE, alpha = 0.5) +
   geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  ylab("Root Biomass (g)") +
+  ylab("Root biomass (g)") +
   xlab("Inoculation Treatment")+
   stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
   scale_fill_manual(values = my_colors) +
@@ -1218,9 +1462,9 @@ ggplot(data = subset(data2, Species == "CN "),
 # LH #
 ggplot(data = subset(data2, Species == "LH"), 
        aes(x = Treatment, y = BNPP, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
+  geom_violin(trim = TRUE, alpha = 0.5) +
   geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  ylab("Root Biomass (g)") +
+  ylab("Root biomass (g)") +
   xlab("Inoculation Treatment")+
   stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
   scale_fill_manual(values = my_colors) +
@@ -1239,14 +1483,161 @@ ggplot(data = subset(data2, Species == "LH"),
         axis.ticks.length = unit(0.1, "inch"))
 
 
+# LEAF TISSUE NITROGEN CONCENTRATION #
+# BA #
+ggplot(data = subset(data2, Species == "BA"), 
+       aes(x = Treatment, y = PercN, fill = Treatment)) +
+  geom_violin(trim = TRUE, alpha = 0.5) +
+  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
+  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
+  ylab("Leaf nitrogen concentration (%)") +
+  xlab("Inoculation Treatment")+
+  scale_fill_manual(values = my_colors) +
+  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
+  coord_cartesian(ylim = c(0,5)) +
+  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
+  annotate("text", x = 1, y = 3.3, label = "a", size = 25) +
+  annotate("text", x = 2, y = 4.45, label = "b", size = 25) +
+  annotate("text", x = 3, y = 4.3, label = "b", size = 25) +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank(),
+        panel.background = element_blank(),
+        axis.line = element_line(colour = "black"),
+        text = element_text(size = 65),
+        axis.text.x = element_text(size = 70),
+        axis.text.y = element_text(size = 70),
+        legend.position = "none",
+        axis.ticks.length = unit(0.1, "inch"))
+
+# CN #
+ggplot(data = subset(data2, Species == "CN "), 
+       aes(x = Treatment, y = PercN, fill = Treatment)) +
+  geom_violin(trim = TRUE, alpha = 0.5) +
+  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
+  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
+  ylab("Leaf nitrogen concentration (%)") +
+  xlab("Inoculation Treatment")+
+  scale_fill_manual(values = my_colors) +
+  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
+  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
+  annotate("text", x = 1, y = 3.6, label = "a", size = 25) +
+  annotate("text", x = 2, y = 5.5, label = "c", size = 25) +
+  annotate("text", x = 3, y = 4.9, label = "b", size = 25) +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank(),
+        panel.background = element_blank(),
+        axis.line = element_line(colour = "black"),
+        text = element_text(size = 65),
+        axis.text.x = element_text(size = 70),
+        axis.text.y = element_text(size = 70),
+        legend.position = "none",
+        axis.ticks.length = unit(0.1, "inch"))
+
+# LH #
+ggplot(data = subset(data2, Species == "LH"), 
+       aes(x = Treatment, y = PercN, fill = Treatment)) +
+  geom_violin(trim = TRUE, alpha = 0.5) +
+  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
+  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
+  ylab("Leaf nitrogen concentration (%)") +
+  xlab("Inoculation Treatment")+
+  scale_fill_manual(values = my_colors) +
+  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
+  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
+  annotate("text", x = 1, y = 3.4, label = "a", size = 25) +
+  annotate("text", x = 2, y = 3.2, label = "b", size = 25) +
+  annotate("text", x = 3, y = 3.3, label = "b", size = 25) +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank(),
+        panel.background = element_blank(),
+        axis.line = element_line(colour = "black"),
+        text = element_text(size = 65),
+        axis.text.x = element_text(size = 70),
+        axis.text.y = element_text(size = 70),
+        legend.position = "none",
+        axis.ticks.length = unit(0.1, "inch"))
+
+
+# SHOOT:ROOT RATIO #
+# BA #
+ggplot(data = subset(data2, Species == "BA"), 
+       aes(x = Treatment, y = ANPP_BNPP_ratio, fill = Treatment)) +
+  geom_violin(trim = TRUE, alpha = 0.5) +
+  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
+  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
+  ylab("Shoot:root ratio") +
+  xlab("Inoculation Treatment")+
+  scale_fill_manual(values = my_colors) +
+  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
+  scale_y_continuous(breaks = c(0, 3, 6, 9),limits = c(0, 10)) +  
+  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
+  annotate("text", x = 1, y = 3.3, label = "a", size = 25) +
+  annotate("text", x = 2, y = 8.5, label = "b", size = 25) +
+  annotate("text", x = 3, y = 10, label = "b", size = 25) +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank(),
+        panel.background = element_blank(),
+        axis.line = element_line(colour = "black"),
+        text = element_text(size = 65),
+        axis.text.x = element_text(size = 70),
+        axis.text.y = element_text(size = 70),
+        legend.position = "none",
+        axis.ticks.length = unit(0.1, "inch"))
+
+# CN #
+ggplot(data = subset(data2, Species == "CN "), 
+       aes(x = Treatment, y = ANPP_BNPP_ratio, fill = Treatment)) +
+  geom_violin(trim = TRUE, alpha = 0.5) +
+  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
+  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
+  ylab("Shoot:root ratio") +
+  xlab("Inoculation Treatment")+
+  scale_fill_manual(values = my_colors) +
+  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
+  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
+  annotate("text", x = 1, y = 1.8, label = "a", size = 25) +
+  annotate("text", x = 2, y = 3.4, label = "b", size = 25) +
+  annotate("text", x = 3, y = 3.4, label = "b", size = 25) +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank(),
+        panel.background = element_blank(),
+        axis.line = element_line(colour = "black"),
+        text = element_text(size = 65),
+        axis.text.x = element_text(size = 70),
+        axis.text.y = element_text(size = 70),
+        legend.position = "none",
+        axis.ticks.length = unit(0.1, "inch"))
+
+# LH #
+ggplot(data = subset(data2, Species == "LH"), 
+       aes(x = Treatment, y = ANPP_BNPP_ratio, fill = Treatment)) +
+  geom_violin(trim = TRUE, alpha = 0.5) +
+  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
+  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
+  ylab("Shoot:root ratio") +
+  xlab("Inoculation Treatment")+
+  scale_fill_manual(values = my_colors) +
+  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
+  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank(),
+        panel.background = element_blank(),
+        axis.line = element_line(colour = "black"),
+        text = element_text(size = 65),
+        axis.text.x = element_text(size = 70),
+        axis.text.y = element_text(size = 70),
+        legend.position = "none",
+        axis.ticks.length = unit(0.1, "inch"))
+
+
 # SOIL NITRATE #
 # BA #
 ggplot(data = subset(data2, Species == "BA" & !is.na(Soil_NO3)), 
        aes(x = Treatment, y = Soil_NO3, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
+  geom_violin(trim = TRUE, alpha = 0.5) +
   geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
   stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
-  ylab("Soil Nitrate (ppm)") +
+  ylab("Soil nitrate (ppm)") +
   xlab("Inoculation Treatment")+
   stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
   scale_fill_manual(values = my_colors) +
@@ -1269,10 +1660,10 @@ ggplot(data = subset(data2, Species == "BA" & !is.na(Soil_NO3)),
 # CN #
 ggplot(data = subset(data2, Species == "CN " & !is.na(Soil_NO3)), 
        aes(x = Treatment, y = Soil_NO3, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
+  geom_violin(trim = TRUE, alpha = 0.5) +
   geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
   stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
-  ylab("Soil Nitrate (ppm)") +
+  ylab("Soil nitrate (ppm)") +
   xlab("Inoculation Treatment")+
   scale_fill_manual(values = my_colors) +
   scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
@@ -1295,10 +1686,10 @@ ggplot(data = subset(data2, Species == "CN " & !is.na(Soil_NO3)),
 # LH #
 ggplot(data = subset(data2, Species == "LH" & !is.na(Soil_NO3)), 
        aes(x = Treatment, y = Soil_NO3, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
+  geom_violin(trim = TRUE, alpha = 0.5) +
   geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
   stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
-  ylab("Soil Nitrate (ppm)") +
+  ylab("Soil nitrate (ppm)") +
   xlab("Inoculation Treatment")+
   scale_fill_manual(values = my_colors) +
   scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
@@ -1323,10 +1714,10 @@ ggplot(data = subset(data2, Species == "LH" & !is.na(Soil_NO3)),
 # BA #
 ggplot(data = subset(data2, Species == "BA" & !is.na(Soil_NH4)), 
        aes(x = Treatment, y = Soil_NH4, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
+  geom_violin(trim = TRUE, alpha = 0.5) +
   geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
   stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
-  ylab("Soil Ammonium (ppm)") +
+  ylab("Soil ammonium (ppm)") +
   xlab("Inoculation Treatment")+
   scale_fill_manual(values = my_colors) +
   scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
@@ -1351,10 +1742,10 @@ ggplot(data = subset(data2, Species == "BA" & !is.na(Soil_NH4)),
 # CN #
 ggplot(data = subset(data2, Species == "CN " & !is.na(Soil_NH4)), 
        aes(x = Treatment, y = Soil_NH4, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
+  geom_violin(trim = TRUE, alpha = 0.5) +
   geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
   stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
-  ylab("Soil Ammonium (ppm)") +
+  ylab("Soil ammonium (ppm)") +
   xlab("Inoculation Treatment")+
   scale_fill_manual(values = my_colors) +
   scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
@@ -1377,163 +1768,16 @@ ggplot(data = subset(data2, Species == "CN " & !is.na(Soil_NH4)),
 # LH #
 ggplot(data = subset(data2, Species == "LH" & !is.na(Soil_NH4)), 
        aes(x = Treatment, y = Soil_NH4, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
+  geom_violin(trim = TRUE, alpha = 0.5) +
   geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
   stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
-  ylab("Soil Ammonium (ppm)") +
+  ylab("Soil ammonium (ppm)") +
   xlab("Inoculation Treatment")+
   scale_fill_manual(values = my_colors) +
   scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
   stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
   scale_y_continuous(labels = scales::label_number(accuracy = 0.1)) +
   coord_cartesian(ylim = c(0,4)) +
-  theme(panel.grid.major = element_blank(),
-        panel.grid.minor = element_blank(),
-        panel.background = element_blank(),
-        axis.line = element_line(colour = "black"),
-        text = element_text(size = 65),
-        axis.text.x = element_text(size = 70),
-        axis.text.y = element_text(size = 70),
-        legend.position = "none",
-        axis.ticks.length = unit(0.1, "inch"))
-
-
-# LEAF TISSUE NITROGEN CONCENTRATION #
-# BA #
-ggplot(data = subset(data2, Species == "BA"), 
-       aes(x = Treatment, y = PercN, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
-  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
-  ylab("Leaf Tissue Nitrogen (%)") +
-  xlab("Inoculation Treatment")+
-  scale_fill_manual(values = my_colors) +
-  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
-  coord_cartesian(ylim = c(0,5)) +
-  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
-  annotate("text", x = 1, y = 3.3, label = "a", size = 25) +
-  annotate("text", x = 2, y = 4.45, label = "b", size = 25) +
-  annotate("text", x = 3, y = 4.3, label = "b", size = 25) +
-  theme(panel.grid.major = element_blank(),
-        panel.grid.minor = element_blank(),
-        panel.background = element_blank(),
-        axis.line = element_line(colour = "black"),
-        text = element_text(size = 65),
-        axis.text.x = element_text(size = 70),
-        axis.text.y = element_text(size = 70),
-        legend.position = "none",
-        axis.ticks.length = unit(0.1, "inch"))
-
-# CN #
-ggplot(data = subset(data2, Species == "CN "), 
-       aes(x = Treatment, y = PercN, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
-  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
-  ylab("Leaf Tissue Nitrogen (%)") +
-  xlab("Inoculation Treatment")+
-  scale_fill_manual(values = my_colors) +
-  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
-  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
-  annotate("text", x = 1, y = 3.6, label = "a", size = 25) +
-  annotate("text", x = 2, y = 5.5, label = "c", size = 25) +
-  annotate("text", x = 3, y = 4.9, label = "b", size = 25) +
-  theme(panel.grid.major = element_blank(),
-        panel.grid.minor = element_blank(),
-        panel.background = element_blank(),
-        axis.line = element_line(colour = "black"),
-        text = element_text(size = 65),
-        axis.text.x = element_text(size = 70),
-        axis.text.y = element_text(size = 70),
-        legend.position = "none",
-        axis.ticks.length = unit(0.1, "inch"))
-
-# LH #
-ggplot(data = subset(data2, Species == "LH"), 
-       aes(x = Treatment, y = PercN, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
-  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
-  ylab("Leaf Tissue Nitrogen (%)") +
-  xlab("Inoculation Treatment")+
-  scale_fill_manual(values = my_colors) +
-  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
-  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
-  annotate("text", x = 1, y = 3.4, label = "a", size = 25) +
-  annotate("text", x = 2, y = 3.2, label = "b", size = 25) +
-  annotate("text", x = 3, y = 3.3, label = "b", size = 25) +
-  theme(panel.grid.major = element_blank(),
-        panel.grid.minor = element_blank(),
-        panel.background = element_blank(),
-        axis.line = element_line(colour = "black"),
-        text = element_text(size = 65),
-        axis.text.x = element_text(size = 70),
-        axis.text.y = element_text(size = 70),
-        legend.position = "none",
-        axis.ticks.length = unit(0.1, "inch"))
-
-
-# SHOOT:ROOT RATIO #
-# BA #
-ggplot(data = subset(data2, Species == "BA"), 
-       aes(x = Treatment, y = ANPP_BNPP_ratio, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
-  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
-  ylab("Shoot:Root Ratio") +
-  xlab("Inoculation Treatment")+
-  scale_fill_manual(values = my_colors) +
-  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
-  scale_y_continuous(breaks = c(0, 3, 6, 9),limits = c(0, 10)) +  
-  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
-  annotate("text", x = 1, y = 3.3, label = "a", size = 25) +
-  annotate("text", x = 2, y = 8.5, label = "b", size = 25) +
-  annotate("text", x = 3, y = 10, label = "b", size = 25) +
-  theme(panel.grid.major = element_blank(),
-        panel.grid.minor = element_blank(),
-        panel.background = element_blank(),
-        axis.line = element_line(colour = "black"),
-        text = element_text(size = 65),
-        axis.text.x = element_text(size = 70),
-        axis.text.y = element_text(size = 70),
-        legend.position = "none",
-        axis.ticks.length = unit(0.1, "inch"))
-
-# CN #
-ggplot(data = subset(data2, Species == "CN "), 
-       aes(x = Treatment, y = ANPP_BNPP_ratio, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
-  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
-  ylab("Shoot:Root Ratio") +
-  xlab("Inoculation Treatment")+
-  scale_fill_manual(values = my_colors) +
-  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
-  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
-  annotate("text", x = 1, y = 1.8, label = "a", size = 25) +
-  annotate("text", x = 2, y = 3.4, label = "b", size = 25) +
-  annotate("text", x = 3, y = 3.4, label = "b", size = 25) +
-  theme(panel.grid.major = element_blank(),
-        panel.grid.minor = element_blank(),
-        panel.background = element_blank(),
-        axis.line = element_line(colour = "black"),
-        text = element_text(size = 65),
-        axis.text.x = element_text(size = 70),
-        axis.text.y = element_text(size = 70),
-        legend.position = "none",
-        axis.ticks.length = unit(0.1, "inch"))
-
-# LH #
-ggplot(data = subset(data2, Species == "LH"), 
-       aes(x = Treatment, y = ANPP_BNPP_ratio, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
-  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
-  ylab("Shoot:Root Ratio") +
-  xlab("Inoculation Treatment")+
-  scale_fill_manual(values = my_colors) +
-  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
-  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
   theme(panel.grid.major = element_blank(),
         panel.grid.minor = element_blank(),
         panel.background = element_blank(),
