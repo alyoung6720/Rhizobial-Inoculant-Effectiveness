@@ -144,14 +144,27 @@ data3 <- merge(data2.5, data2, by=c("Individual", "Species", "Treatment"))
 # standard 'curve' for 100ppm ethylene is "y = 41.278x - 1.7315", so if 5ml standard (100ppm) injected, curve area is 204.6585 #
 AvgIndArea <- data3 %>%
   group_by(Species, Treatment, Individual) %>%
-  summarise(AvgEthArea = mean(Ethylene_Area, na.rm=T), AvgEthPPM = (100*AvgEthArea)/204.6585) %>%
-  filter(Treatment!="S2")
+  summarise(
+    AvgEthArea = mean(Ethylene_Area, na.rm=T),
+    AvgEthPPM = (100*AvgEthArea)/204.6585,
+    TotalNoduleWeight = first(TotalNoduleWeight),
+    .groups = "drop"
+  ) %>%
+  filter(Treatment!="S2") %>%
+  mutate(
+    EthPPM_per_g = ifelse(
+      TotalNoduleWeight > 0,
+      AvgEthPPM / TotalNoduleWeight,
+      NA_real_
+    )
+  )
 
 ######################################################################################################
 # Summary Statistics #
 summary_table <- data2 %>%
   group_by(Treatment, Species) %>%
-  summarise(mean_ANPP = mean(ANPP, na.rm = TRUE),
+  summarise(
+    mean_ANPP = mean(ANPP, na.rm = TRUE),
     n_ANPP = sum(!is.na(ANPP)),
     se_ANPP = sd(ANPP, na.rm = TRUE) / sqrt(n_ANPP),
     
@@ -181,19 +194,38 @@ summary_table <- data2 %>%
     
     mean_PercN = mean(PercN, na.rm = TRUE),
     n_PercN = sum(!is.na(PercN)),
-    se_PercN = sd(PercN, na.rm = TRUE) / sqrt(n_PercN)
+    se_PercN = sd(PercN, na.rm = TRUE) / sqrt(n_PercN),
+    
+    .groups = "drop"
   )
 
-
-
-
-
-# Step 1: Summarize to get one value per species-treatment-variable
-summary_means <- summary_table %>%
+# Nitrogenase Activity Summary Statistics #
+summary_ethylene <- AvgIndArea %>%
   group_by(Treatment, Species) %>%
-  summarise(across(starts_with("mean"), mean, na.rm = TRUE), .groups = "drop")
+  summarise(
+    mean_EthPPM = mean(AvgEthPPM, na.rm = TRUE),
+    n_EthPPM = sum(!is.na(AvgEthPPM)),
+    se_EthPPM = sd(AvgEthPPM, na.rm = TRUE) / sqrt(n_EthPPM),
+    
+    mean_EthPPM_per_g = mean(EthPPM_per_g, na.rm = TRUE),
+    n_EthPPM_per_g = sum(!is.na(EthPPM_per_g)),
+    se_EthPPM_per_g = sd(EthPPM_per_g, na.rm = TRUE) / sqrt(n_EthPPM_per_g),
+    
+    .groups = "drop"
+  )
 
-# Step 2: Pivot longer so that variable names are in one column
+# Combine Summary Statistics #
+summary_table <- summary_table %>%
+  left_join(summary_ethylene, by = c("Treatment", "Species"))
+
+View(summary_table)
+
+
+# Step 1: Select treatment means
+summary_means <- summary_table %>%
+  dplyr::select(Treatment, Species, starts_with("mean"))
+
+# Step 2: Pivot longer
 summary_long <- summary_means %>%
   pivot_longer(
     cols = starts_with("mean"),
@@ -201,49 +233,40 @@ summary_long <- summary_means %>%
     values_to = "Value"
   )
 
-# Step 3: Pivot wider so that treatments are columns
+# Step 3: Pivot wider
 summary_wide <- summary_long %>%
   pivot_wider(
     names_from = Treatment,
     values_from = Value
   )
 
-# Step 4: Calculate percent changes (column by column)
-PercChange <- summary_wide %>%
+# Step 4: Calculate percentage differences
+summary_percent <- summary_wide %>%
   mutate(
-    S1_vs_S3 = (S1 - S3) / S3 * 100,
-    S3_vs_Control = (S3 - Control) / Control * 100,
-    S1_vs_Control = (S1 - Control) / Control * 100
-  )
+    Host_vs_Control = if_else(
+      Control != 0, ((S1 - Control) / Control) * 100, NA_real_),
+    Vigna_vs_Control = if_else(
+      Control != 0, ((S3 - Control) / Control) * 100, NA_real_),
+    Host_vs_Vigna = if_else(
+      S3 != 0, ((S1 - S3) / S3) * 100, NA_real_)
+  ) %>%
+  arrange(Variable, Species)
+
+View(summary_percent)
+
+# Export both tables
+write.csv(summary_table, 
+          "Greenhouse_Summary_Statistics.csv", 
+          row.names = FALSE)
+
+write.csv(summary_percent, 
+          "Greenhouse_Percent_Differences.csv", 
+          row.names = FALSE)
 
 
 
-
-summary_table2 <- AvgIndArea %>%
-  group_by(Treatment) %>%
-  summarise(
-    mean_PPM = mean(AvgEthPPM, na.rm = TRUE),
-    median_PPM = median(AvgEthPPM, na.rm = TRUE),
-    n_PPM = sum(!is.na(AvgEthPPM)),
-    se_PPM = sd(AvgEthPPM, na.rm = TRUE) / sqrt(n_PPM))
-
-# Step 1: Pivot wider so treatments are columns
-summary_wide <- summary_table2 %>%
-  select(Treatment, mean_PPM) %>%
-  pivot_wider(names_from = Treatment, values_from = mean_PPM)
-
-# Step 2: Calculate percent change
-PercChange <- summary_wide %>%
-  mutate(
-    S1_vs_S3 = (S1 - S3) / S3 * 100,
-    S3_vs_Control = (S3 - Control) / Control * 100,
-    S1_vs_Control = (S1 - Control) / Control * 100
-  )
-
-
-
-
-summary_table3 <- Flowers3 %>%
+summary_table3 <- Flowers2 %>%
+  filter(flowered==1) %>%
   group_by(Treatment) %>%
   summarise(
     mean_flower = mean(Flower, na.rm = TRUE),
@@ -253,113 +276,460 @@ summary_table3 <- Flowers3 %>%
 ##############################################################################################
 
 # Analyses #
+sink("Greenhouse_Statistical_Results.txt", split = TRUE)
+########################################################################################################################
+# BA
+hist(subset(data2, Species == "BA")$NoduleNumber)
+res_nod_BA <- aov(log1p(NoduleNumber) ~ Treatment, data = subset(data2, Species=="BA"))
+resnod_BA <- residuals(res_nod_BA, type="pearson")
+plot(resnod_BA)
+shapiro.test(residuals(res_nod_BA))
+leveneTest(log1p(NoduleNumber) ~ Treatment, data = subset(data2, Species=="BA"))
+plot(res_nod_BA, which = 1)
+plot(res_nod_BA, which = 2)
 
-hist(data2$ANPP)
-res_anpp <- aov(log(ANPP) ~ Treatment*Species, data = data2)
-resanpp <- residuals(res_anpp, type="pearson")
-plot(resanpp)
-shapiro.test(residuals(res_anpp))
-leveneTest(log(ANPP) ~ Treatment*Species, data = data2)
+summary(res_nod_BA)
+nod_emm_BA <- emmeans(res_nod_BA, ~ Treatment)
+pairs(nod_emm_BA, adjust="BH")
 
-summary(res_anpp)
-anpp_emm <- emmeans(res_anpp, ~ Treatment|Species, adjust="BH") 
-pairs(anpp_emm)
+####
+
+# CN
+hist(subset(data2, Species == "CN ")$NoduleNumber)
+res_nod_CN <- aov(log1p(NoduleNumber) ~ Treatment, data = subset(data2, Species=="CN "))
+resnod_CN <- residuals(res_nod_CN, type="pearson")
+plot(resnod_CN)
+shapiro.test(residuals(res_nod_CN))
+leveneTest(log1p(NoduleNumber) ~ Treatment, data = subset(data2, Species=="CN "))
+
+summary(res_nod_CN)
+nod_emm_CN <- emmeans(res_nod_CN, ~ Treatment)
+pairs(nod_emm_CN, adjust="BH")
+
+####
+
+# LH
+hist(subset(data2, Species == "LH")$NoduleNumber)
+res_nod_LH <- aov(log1p(NoduleNumber) ~ Treatment, data = subset(data2, Species=="LH"))
+resnod_LH <- residuals(res_nod_LH, type="pearson")
+plot(resnod_LH)
+shapiro.test(residuals(res_nod_LH))
+leveneTest(log1p(NoduleNumber) ~ Treatment, data = subset(data2, Species=="LH"))
+
+summary(res_nod_LH)
+nod_emm_LH <- emmeans(res_nod_LH, ~ Treatment)
+pairs(nod_emm_LH, adjust="BH")
+
+#####################################################################################################################
+# BA
+hist(subset(data2, Species == "BA")$TotalNoduleWeight)
+res_weight_BA <- aov(log(TotalNoduleWeight) ~ Treatment, data = subset(data2, Species=="BA"))
+resweight_BA <- residuals(res_weight_BA, type="pearson")
+plot(resweight_BA)
+shapiro.test(residuals(res_weight_BA))
+leveneTest(log(TotalNoduleWeight) ~ Treatment, data = subset(data2, Species=="BA"))
+
+summary(res_weight_BA)
+weight_emm_BA <- emmeans(res_weight_BA, ~ Treatment)
+pairs(weight_emm_BA, adjust="BH")
+
+####
+
+# CN
+hist(subset(data2, Species == "CN ")$TotalNoduleWeight)
+res_weight_CN <- aov(log(TotalNoduleWeight) ~ Treatment, data = subset(data2, Species=="CN "))
+resweight_CN <- residuals(res_weight_CN, type="pearson")
+plot(resweight_CN)
+shapiro.test(residuals(res_weight_CN))
+leveneTest(log(TotalNoduleWeight) ~ Treatment, data = subset(data2, Species=="CN "))
+
+summary(res_weight_CN)
+weight_emm_CN <- emmeans(res_weight_CN, ~ Treatment)
+pairs(weight_emm_CN, adjust="BH")
+
+####
+
+# LH
+hist(subset(data2, Species == "LH")$TotalNoduleWeight)
+res_weight_LH <- aov(log(TotalNoduleWeight) ~ Treatment, data = subset(data2, Species=="LH"))
+resweight_LH <- residuals(res_weight_LH, type="pearson")
+plot(resweight_LH)
+shapiro.test(residuals(res_weight_LH))
+leveneTest(log(TotalNoduleWeight) ~ Treatment, data = subset(data2, Species=="LH"))
+
+summary(res_weight_LH)
+weight_emm_LH <- emmeans(res_weight_LH, ~ Treatment)
+pairs(weight_emm_LH, adjust="BH")
+
+###########################################################################################
+AvgIndArea <- AvgIndArea %>%
+  mutate(EthPPM_per_mg = EthPPM_per_g / 1000)
+
+summary_table4 <- AvgIndArea %>%
+  group_by(Treatment, Species) %>%
+  summarise(
+    mean_Eth = mean(AvgEthPPM, na.rm = TRUE),
+    median_Eth = median(AvgEthPPM, na.rm = TRUE),
+    n_Eth = sum(!is.na(AvgEthPPM)),
+    se_Eth = sd(AvgEthPPM, na.rm = TRUE) / sqrt(n_Eth),
+    
+    mean_Eth_per_g = mean(EthPPM_per_g, na.rm = TRUE),
+    median_Eth_per_g = median(EthPPM_per_g, na.rm = TRUE),
+    n_Eth_per_g = sum(!is.na(EthPPM_per_g)),
+    se_Eth_per_g = sd(EthPPM_per_g, na.rm = TRUE) / 
+      sqrt(n_Eth_per_g),
+    
+    mean_Eth_per_mg = mean(EthPPM_per_mg, na.rm = TRUE),
+    median_Eth_per_mg = median(EthPPM_per_mg, na.rm = TRUE),
+    n_Eth_per_mg = sum(!is.na(EthPPM_per_mg)),
+    se_Eth_per_mg = sd(EthPPM_per_mg, na.rm = TRUE) /
+      sqrt(n_Eth_per_mg),
+    
+    .groups = "drop")
+
+### Ethylene Concentration ###
+# BA
+hist(subset(AvgIndArea, Species == "BA")$AvgEthPPM)
+res_EthPPM_BA <- aov(log1p(AvgEthPPM) ~ Treatment, data = subset(AvgIndArea, Species=="BA"))
+resEthPPM_BA <- residuals(res_EthPPM_BA, type="pearson")
+plot(resEthPPM_BA)
+shapiro.test(residuals(res_EthPPM_BA))
+leveneTest(log1p(AvgEthPPM) ~ Treatment, data = subset(AvgIndArea, Species=="BA"))
+
+summary(res_EthPPM_BA)
+EthPPM_emm_BA <- emmeans(res_EthPPM_BA, ~ Treatment)
+pairs(EthPPM_emm_BA, adjust="BH")
+
+####
+
+# CN
+hist(subset(AvgIndArea, Species == "CN ")$AvgEthPPM)
+res_EthPPM_CN <- aov(log1p(AvgEthPPM) ~ Treatment, data = subset(AvgIndArea, Species=="CN "))
+resEthPPM_CN <- residuals(res_EthPPM_CN, type="pearson")
+plot(resEthPPM_CN)
+shapiro.test(residuals(res_EthPPM_CN))
+leveneTest(log1p(AvgEthPPM) ~ Treatment, data = subset(AvgIndArea, Species=="CN "))
+
+summary(res_EthPPM_CN)
+EthPPM_emm_CN <- emmeans(res_EthPPM_CN, ~ Treatment)
+pairs(EthPPM_emm_CN, adjust="BH")
+
+####
+
+# LH
+hist(subset(AvgIndArea, Species == "LH")$AvgEthPPM)
+res_EthPPM_LH <- aov(log1p(AvgEthPPM) ~ Treatment, data = subset(AvgIndArea, Species=="LH"))
+resEthPPM_LH <- residuals(res_EthPPM_LH, type="pearson")
+plot(resEthPPM_LH)
+shapiro.test(residuals(res_EthPPM_LH))
+leveneTest(log1p(AvgEthPPM) ~ Treatment, data = subset(AvgIndArea, Species=="LH"))
+
+summary(res_EthPPM_LH)
+EthPPM_emm_LH <- emmeans(res_EthPPM_LH, ~ Treatment)
+pairs(EthPPM_emm_LH, adjust="BH")
+ #####
+
+#### Ethylene per unit nodule biomass ####
+
+# BA
+hist(subset(AvgIndArea, Species=="BA")$EthPPM_per_g)
+
+res_EthPPM_per_g_BA <- aov(log1p(EthPPM_per_g) ~ Treatment,
+                           data = subset(AvgIndArea, Species=="BA"))
+
+resEthPPM_per_g_BA <- residuals(res_EthPPM_per_g_BA, type="pearson")
+plot(resEthPPM_per_g_BA)
+shapiro.test(residuals(res_EthPPM_per_g_BA))
+leveneTest(log1p(EthPPM_per_g) ~ Treatment,
+           data = subset(AvgIndArea, Species=="BA"))
+
+summary(res_EthPPM_per_g_BA)
+EthPPM_per_g_emm_BA <- emmeans(res_EthPPM_per_g_BA, ~ Treatment)
+pairs(EthPPM_per_g_emm_BA, adjust="BH")
+
+# CN
+hist(subset(AvgIndArea, Species=="CN ")$EthPPM_per_g)
+
+res_EthPPM_per_g_CN <- aov(log1p(EthPPM_per_g) ~ Treatment,
+                           data = subset(AvgIndArea, Species=="CN "))
+
+resEthPPM_per_g_CN <- residuals(res_EthPPM_per_g_CN, type="pearson")
+plot(resEthPPM_per_g_CN)
+shapiro.test(residuals(res_EthPPM_per_g_CN))
+leveneTest(log1p(EthPPM_per_g) ~ Treatment,
+           data = subset(AvgIndArea, Species=="CN "))
+
+summary(res_EthPPM_per_g_CN)
+EthPPM_per_g_emm_CN <- emmeans(res_EthPPM_per_g_CN, ~ Treatment)
+pairs(EthPPM_per_g_emm_CN, adjust="BH")
+
+# LH
+hist(subset(AvgIndArea, Species=="LH")$EthPPM_per_g)
+
+res_EthPPM_per_g_LH <- aov(log1p(EthPPM_per_g) ~ Treatment,
+                           data = subset(AvgIndArea, Species=="LH"))
+
+resEthPPM_per_g_LH <- residuals(res_EthPPM_per_g_LH, type="pearson")
+plot(resEthPPM_per_g_LH)
+shapiro.test(residuals(res_EthPPM_per_g_LH))
+leveneTest(log1p(EthPPM_per_g) ~ Treatment,
+           data = subset(AvgIndArea, Species=="LH"))
+
+summary(res_EthPPM_per_g_LH)
+EthPPM_per_g_emm_LH <- emmeans(res_EthPPM_per_g_LH, ~ Treatment)
+pairs(EthPPM_per_g_emm_LH, adjust="BH")
+#################################################################################
+
+# BA
+hist(subset(data2, Species == "BA")$ANPP)
+res_anpp_BA <- aov(log(ANPP) ~ Treatment, data = subset(data2, Species=="BA"))
+resanpp_BA <- residuals(res_anpp_BA, type="pearson")
+plot(resanpp_BA)
+shapiro.test(residuals(res_anpp_BA))
+leveneTest(log(ANPP) ~ Treatment, data = subset(data2, Species=="BA"))
+
+summary(res_anpp_BA)
+anpp_emm_BA <- emmeans(res_anpp_BA, ~ Treatment) 
+pairs(anpp_emm_BA, adjust="BH")
+
+####
+
+hist(subset(data2, Species == "CN ")$ANPP)
+res_anpp_CN <- aov(log(ANPP) ~ Treatment, data = subset(data2, Species=="CN "))
+resanpp_CN <- residuals(res_anpp_CN, type="pearson")
+plot(resanpp_CN)
+shapiro.test(residuals(res_anpp_CN))
+leveneTest(log(ANPP) ~ Treatment, data = subset(data2, Species=="CN "))
+
+summary(res_anpp_CN)
+anpp_emm_CN <- emmeans(res_anpp_CN, ~ Treatment) 
+pairs(anpp_emm_CN, adjust="BH")
+
+####
+
+hist(subset(data2, Species == "LH")$ANPP)
+res_anpp_LH <- aov(log(ANPP) ~ Treatment, data = subset(data2, Species=="LH"))
+resanpp_LH <- residuals(res_anpp_LH, type="pearson")
+plot(resanpp_LH)
+shapiro.test(residuals(res_anpp_LH))
+leveneTest(log(ANPP) ~ Treatment, data = subset(data2, Species=="LH"))
+
+summary(res_anpp_LH)
+anpp_emm_LH <- emmeans(res_anpp_LH, ~ Treatment) 
+pairs(anpp_emm_LH, adjust="BH")
 ###########################################################################
 
 
-hist(data2$BNPP)
-res_bnpp <- aov(log(BNPP) ~ Treatment*Species, data = data2)
-resbnpp <- residuals(res_bnpp, type="pearson")
-plot(rsbnpp)
-shapiro.test(residuals(res_bnpp))
-leveneTest(log(BNPP) ~ Treatment*Species, data = data2)
+# BA
+hist(subset(data2, Species == "BA")$BNPP)
+res_bnpp_BA <- aov(log(BNPP) ~ Treatment, data = subset(data2, Species=="BA"))
+resbnpp_BA <- residuals(res_bnpp_BA, type="pearson")
+plot(resbnpp_BA)
+shapiro.test(residuals(res_bnpp_BA))
+leveneTest(log(BNPP) ~ Treatment, data = subset(data2, Species=="BA"))
 
-summary(res_bnpp)
-bnpp_emm <- emmeans(res_bnpp, ~ Treatment|Species, adjust="BH") 
-pairs(bnpp_emm)
+summary(res_bnpp_BA)
+bnpp_emm_BA <- emmeans(res_bnpp_BA, ~ Treatment)
+pairs(bnpp_emm_BA, adjust="BH")
+
+####
+
+# CN
+hist(subset(data2, Species == "CN ")$BNPP)
+res_bnpp_CN <- aov(log(BNPP) ~ Treatment, data = subset(data2, Species=="CN "))
+resbnpp_CN <- residuals(res_bnpp_CN, type="pearson")
+plot(resbnpp_CN)
+shapiro.test(residuals(res_bnpp_CN))
+leveneTest(log(BNPP) ~ Treatment, data = subset(data2, Species=="CN "))
+
+summary(res_bnpp_CN)
+bnpp_emm_CN <- emmeans(res_bnpp_CN, ~ Treatment)
+pairs(bnpp_emm_CN, adjust="BH")
+
+####
+
+# LH
+hist(subset(data2, Species == "LH")$BNPP)
+res_bnpp_LH <- aov(log(BNPP) ~ Treatment, data = subset(data2, Species=="LH"))
+resbnpp_LH <- residuals(res_bnpp_LH, type="pearson")
+plot(resbnpp_LH)
+shapiro.test(residuals(res_bnpp_LH))
+leveneTest(log(BNPP) ~ Treatment, data = subset(data2, Species=="LH"))
+
+summary(res_bnpp_LH)
+bnpp_emm_LH <- emmeans(res_bnpp_LH, ~ Treatment)
+pairs(bnpp_emm_LH, adjust="BH")
 
 ################################################################################################
-hist(data2$ANPP_BNPP_ratio)
-res_ratio <- aov(log(ANPP_BNPP_ratio) ~ Treatment*Species, data = data2)
-resratio <- residuals(res_ratio)
-plot(resratio)
-shapiro.test(residuals(res_ratio))
-leveneTest(log(ANPP_BNPP_ratio) ~ Treatment*Species, data = data2)
+# BA
+hist(subset(data2, Species == "BA")$ANPP_BNPP_ratio)
+res_ratio_BA <- aov(log(ANPP_BNPP_ratio) ~ Treatment, data = subset(data2, Species=="BA"))
+resratio_BA <- residuals(res_ratio_BA, type="pearson")
+plot(resratio_BA)
+shapiro.test(residuals(res_ratio_BA))
+leveneTest(log(ANPP_BNPP_ratio) ~ Treatment, data = subset(data2, Species=="BA"))
 
-summary(res_ratio)
-ratio_emm <- emmeans(res_ratio, ~ Treatment|Species, adjust="BH") 
-pairs(ratio_emm)
+summary(res_ratio_BA)
+ratio_emm_BA <- emmeans(res_ratio_BA, ~ Treatment)
+pairs(ratio_emm_BA, adjust="BH")
 
-########################################################################################################################
-hist(data2$NoduleNumber)
-res_nod <- aov(log1p(NoduleNumber) ~ Treatment*Species, data=data2)
+####
 
-resnod <- residuals(res_nod, type="pearson")
-plot(resnod)
-shapiro.test(residuals(res_nod))
-leveneTest(log1p(NoduleNumber) ~ Treatment*Species, data = data2)
+# CN
+hist(subset(data2, Species == "CN ")$ANPP_BNPP_ratio)
+res_ratio_CN <- aov(log(ANPP_BNPP_ratio) ~ Treatment, data = subset(data2, Species=="CN "))
+resratio_CN <- residuals(res_ratio_CN, type="pearson")
+plot(resratio_CN)
+shapiro.test(residuals(res_ratio_CN))
+leveneTest(log(ANPP_BNPP_ratio) ~ Treatment, data = subset(data2, Species=="CN "))
 
-summary(res_nod)
-nod_emm <- emmeans(res_nod, ~ Treatment|Species, adjust="BH") 
-pairs(nod_emm)
+summary(res_ratio_CN)
+ratio_emm_CN <- emmeans(res_ratio_CN, ~ Treatment)
+pairs(ratio_emm_CN, adjust="BH")
 
-#####################################################################################################################
+####
 
-hist(data2$TotalNoduleWeight)
-res_weight <- aov(log(TotalNoduleWeight) ~ Treatment*Species, data=data2)
+# LH
+hist(subset(data2, Species == "LH")$ANPP_BNPP_ratio)
+res_ratio_LH <- aov(log(ANPP_BNPP_ratio) ~ Treatment, data = subset(data2, Species=="LH"))
+resratio_LH <- residuals(res_ratio_LH, type="pearson")
+plot(resratio_LH)
+shapiro.test(residuals(res_ratio_LH))
+leveneTest(log(ANPP_BNPP_ratio) ~ Treatment, data = subset(data2, Species=="LH"))
 
-resweight <- residuals(res_weight, type="pearson")
-plot(resweight)
-shapiro.test(residuals(res_weight))
-leveneTest(log(TotalNoduleWeight) ~ Treatment*Species, data = data2)
+summary(res_ratio_LH)
+ratio_emm_LH <- emmeans(res_ratio_LH, ~ Treatment)
+pairs(ratio_emm_LH, adjust="BH")
 
-summary(res_weight)
-weight_emm <- emmeans(res_weight, ~ Treatment|Species, adjust="BH") 
-pairs(weight_emm)
+###################################################################################################
+
+# BA
+hist(subset(data2, Species == "BA")$PercN)
+res_PercN_BA <- aov(PercN ~ Treatment, data = subset(data2, Species=="BA"))
+resPercN_BA <- residuals(res_PercN_BA, type="pearson")
+plot(resPercN_BA)
+shapiro.test(residuals(res_PercN_BA))
+leveneTest(PercN ~ Treatment, data = subset(data2, Species=="BA"))
+
+summary(res_PercN_BA)
+PercN_emm_BA <- emmeans(res_PercN_BA, ~ Treatment)
+pairs(PercN_emm_BA, adjust="BH")
+
+####
+
+# CN
+hist(subset(data2, Species == "CN ")$PercN)
+res_PercN_CN <- aov(PercN ~ Treatment, data = subset(data2, Species=="CN "))
+resPercN_CN <- residuals(res_PercN_CN, type="pearson")
+plot(resPercN_CN)
+shapiro.test(residuals(res_PercN_CN))
+leveneTest(PercN ~ Treatment, data = subset(data2, Species=="CN "))
+
+summary(res_PercN_CN)
+PercN_emm_CN <- emmeans(res_PercN_CN, ~ Treatment)
+pairs(PercN_emm_CN, adjust="BH")
+
+####
+
+# LH
+hist(subset(data2, Species == "LH")$PercN)
+res_PercN_LH <- aov(PercN ~ Treatment, data = subset(data2, Species=="LH"))
+resPercN_LH <- residuals(res_PercN_LH, type="pearson")
+plot(resPercN_LH)
+shapiro.test(residuals(res_PercN_LH))
+leveneTest(PercN ~ Treatment, data = subset(data2, Species=="LH"))
+
+summary(res_PercN_LH)
+PercN_emm_LH <- emmeans(res_PercN_LH, ~ Treatment)
+pairs(PercN_emm_LH, adjust="BH")
+
 
 #################################################################################################################
-hist(data2$Soil_NO3)
-res_NO3 <- aov(Soil_NO3 ~ Treatment*Species, data=data2)
+# BA
+hist(subset(data2, Species == "BA")$Soil_NO3)
+res_NO3_BA <- aov(Soil_NO3 ~ Treatment, data = subset(data2, Species=="BA"))
+resNO3_BA <- residuals(res_NO3_BA, type="pearson")
+plot(resNO3_BA)
+shapiro.test(residuals(res_NO3_BA))
+leveneTest(Soil_NO3 ~ Treatment, data = subset(data2, Species=="BA"))
 
-resNO3 <- residuals(res_NO3, type="pearson")
-plot(resNO3)
-shapiro.test(residuals(res_NO3))
-leveneTest(Soil_NO3 ~ Treatment*Species, data = data2)
+summary(res_NO3_BA)
+NO3_emm_BA <- emmeans(res_NO3_BA, ~ Treatment)
+pairs(NO3_emm_BA, adjust="BH")
 
-summary(res_NO3)
-NO3_emm <- emmeans(res_NO3, ~ Treatment|Species, adjust="BH") 
-pairs(NO3_emm)
+####
+
+# CN
+hist(subset(data2, Species == "CN ")$Soil_NO3)
+res_NO3_CN <- aov(Soil_NO3 ~ Treatment, data = subset(data2, Species=="CN "))
+resNO3_CN <- residuals(res_NO3_CN, type="pearson")
+plot(resNO3_CN)
+shapiro.test(residuals(res_NO3_CN))
+leveneTest(Soil_NO3 ~ Treatment, data = subset(data2, Species=="CN "))
+
+summary(res_NO3_CN)
+NO3_emm_CN <- emmeans(res_NO3_CN, ~ Treatment)
+pairs(NO3_emm_CN, adjust="BH")
+
+####
+
+# LH
+hist(subset(data2, Species == "LH")$Soil_NO3)
+res_NO3_LH <- aov(Soil_NO3 ~ Treatment, data = subset(data2, Species=="LH"))
+resNO3_LH <- residuals(res_NO3_LH, type="pearson")
+plot(resNO3_LH)
+shapiro.test(residuals(res_NO3_LH))
+leveneTest(Soil_NO3 ~ Treatment, data = subset(data2, Species=="LH"))
+
+summary(res_NO3_LH)
+NO3_emm_LH <- emmeans(res_NO3_LH, ~ Treatment)
+pairs(NO3_emm_LH, adjust="BH")
 
 ############################################################################################################
 
-hist(data2$Soil_NH4)
-res_NH4 <- aov(log(Soil_NH4) ~ Treatment*Species, data=data2)
+# BA
+hist(subset(data2, Species == "BA")$Soil_NH4)
+res_NH4_BA <- aov(log(Soil_NH4) ~ Treatment, data = subset(data2, Species=="BA"))
+resNH4_BA <- residuals(res_NH4_BA, type="pearson")
+plot(resNH4_BA)
+shapiro.test(residuals(res_NH4_BA))
+leveneTest(log(Soil_NH4) ~ Treatment, data = subset(data2, Species=="BA"))
 
-resNH4 <- residuals(res_NH4, type="pearson")
-plot(resNH4)
-shapiro.test(residuals(res_NH4))
-leveneTest(Soil_NH4 ~ Treatment*Species, data = data2)
+summary(res_NH4_BA)
+NH4_emm_BA <- emmeans(res_NH4_BA, ~ Treatment)
+pairs(NH4_emm_BA, adjust="BH")
 
-summary(res_NH4)
-NH4_emm <- emmeans(res_NH4, ~ Treatment|Species, adjust="BH")
-pairs(NH4_emm)
+####
+
+# CN
+hist(subset(data2, Species == "CN ")$Soil_NH4)
+res_NH4_CN <- aov(log(Soil_NH4) ~ Treatment, data = subset(data2, Species=="CN "))
+resNH4_CN <- residuals(res_NH4_CN, type="pearson")
+plot(resNH4_CN)
+shapiro.test(residuals(res_NH4_CN))
+leveneTest(log(Soil_NH4) ~ Treatment, data = subset(data2, Species=="CN "))
+
+summary(res_NH4_CN)
+NH4_emm_CN <- emmeans(res_NH4_CN, ~ Treatment)
+pairs(NH4_emm_CN, adjust="BH")
+
+####
+
+# LH
+hist(subset(data2, Species == "LH")$Soil_NH4)
+res_NH4_LH <- aov(log(Soil_NH4) ~ Treatment, data = subset(data2, Species=="LH"))
+resNH4_LH <- residuals(res_NH4_LH, type="pearson")
+plot(resNH4_LH)
+shapiro.test(residuals(res_NH4_LH))
+leveneTest(log(Soil_NH4) ~ Treatment, data = subset(data2, Species=="LH"))
+
+summary(res_NH4_LH)
+NH4_emm_LH <- emmeans(res_NH4_LH, ~ Treatment)
+pairs(NH4_emm_LH, adjust="BH")
 
 #####################################################
-
-hist(data2$PercN)
-res_PercN <- aov(PercN ~ Treatment*Species, data=data2)
-
-resPercN <- residuals(res_PercN, type="pearson")
-plot(resPercN)
-shapiro.test(residuals(res_PercN))
-leveneTest(PercN ~ Treatment*Species, data = data2)
-
-
-summary(res_PercN)
-PercN_emm <- emmeans(res_PercN, ~ Treatment|Species, adjust="BH") 
-pairs(PercN_emm)
-
-
+sink()
+getwd()
 ########################################################################################
 # probability of flowering - did they flower? #
 Flowers2$flowered <- ifelse(Flowers2$Flower > 0, 1, 0)
@@ -375,7 +745,7 @@ res_flower <- aov(log(Flower) ~ Treatment, data = Flowers3)
 resflower <- residuals(res_flower, type="pearson")
 plot(resflower)
 shapiro.test(residuals(res_flower))
-leveneTest(Flower ~ Treatment, data = Flowers2)
+leveneTest(Flower ~ Treatment, data = Flowers3)
 
 summary(res_flower)
 flower_emm <- emmeans(res_flower, ~ Treatment, adjust="BH") 
@@ -415,10 +785,313 @@ ggplot(data = Flowers3,
 
 
 
-############### BOXPLOTS ########################################################################
+############### VIOLIN PLOTS ########################################################################
+# Define custom colors
+my_colors <- c("Control" = "#704020", "S1" = "#8B8C64", "S3" = "#d17200")
 
 #save all as 1800x1600
-# violin #
+# NODULE NUMBER #
+# BA #
+ggplot(data = subset(data2, Species == "BA"), 
+       aes(x = Treatment, y = NoduleNumber , fill = Treatment)) +
+  geom_violin(trim = TRUE, alpha = 0.5)+
+  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
+  ylab("Nodule Number (no. plant⁻¹)") +
+  xlab("Inoculation Treatment")+
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
+  scale_fill_manual(values = my_colors) +
+  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
+  ylim(0,50) + 
+  annotate("text", x = 1, y = 20, label = "a", size = 25) +
+  annotate("text", x = 2, y = 48, label = "b", size = 25) +
+  annotate("text", x = 3, y = 43, label = "b", size = 25) +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank(),
+        panel.background = element_blank(),
+        axis.line = element_line(colour = "black"),
+        text = element_text(size = 65),
+        axis.text.x = element_text(size = 70),
+        axis.text.y = element_text(size = 70),
+        legend.position = "none",
+        axis.ticks.length = unit(0.1, "inch"))
+
+# CN #
+ggplot(data = subset(data2, Species == "CN "), 
+       aes(x = Treatment, y = NoduleNumber, fill = Treatment)) +
+  geom_violin(trim = TRUE, alpha = 0.5)+
+  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
+  ylab("Nodule Number (no. plant⁻¹)") +
+  xlab("Inoculation Treatment")+
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
+  scale_fill_manual(values = my_colors) +
+  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
+  annotate("text", x = 1, y = 26, label = "a", size = 25) +
+  annotate("text", x = 2, y = 105, label = "c", size = 25) +
+  annotate("text", x = 3, y = 83, label = "b", size = 25) +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank(),
+        panel.background = element_blank(),
+        axis.line = element_line(colour = "black"),
+        text = element_text(size = 65),
+        axis.text.x = element_text(size = 70),
+        axis.text.y = element_text(size = 70),
+        legend.position = "none",
+        axis.ticks.length = unit(0.1, "inch"))
+
+# LH #
+ggplot(data = subset(data2, Species == "LH"), 
+       aes(x = Treatment, y = NoduleNumber, fill = Treatment)) +
+  geom_violin(trim = TRUE, alpha = 0.5)+
+  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
+  ylab("Nodule Number (no. plant⁻¹)") +
+  xlab("Inoculation Treatment")+
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
+  scale_fill_manual(values = my_colors) +
+  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
+  annotate("text", x = 1, y = 27, label = "a", size = 25) +
+  annotate("text", x = 2, y = 52, label = "c", size = 25) +
+  annotate("text", x = 3, y = 55, label = "b", size = 25) +
+  coord_cartesian(ylim = c(0,60)) +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank(),
+        panel.background = element_blank(),
+        axis.line = element_line(colour = "black"),
+        text = element_text(size = 65),
+        axis.text.x = element_text(size = 70),
+        axis.text.y = element_text(size = 70),
+        legend.position = "none",
+        axis.ticks.length = unit(0.1, "inch"))
+
+# NODULE BIOMASS #
+# BA #
+ggplot(data = subset(data2, Species == "BA"), 
+       aes(x = Treatment, y = TotalNoduleWeight, fill = Treatment)) +
+  geom_violin(trim = TRUE, alpha = 0.5)+
+  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
+  ylab("Nodule Biomass (g plant⁻¹)") +
+  xlab("Inoculation Treatment")+
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
+  scale_fill_manual(values = my_colors) +
+  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
+  annotate("text", x = 1, y = 0.06, label = "b", size = 25) +
+  annotate("text", x = 2, y = 0.09, label = "b", size = 25) +
+  annotate("text", x = 3, y = 0.045, label = "a", size = 25) +
+  scale_y_continuous(labels = scales::label_number(accuracy = 0.01)) +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank(),
+        panel.background = element_blank(),
+        axis.line = element_line(colour = "black"),
+        text = element_text(size = 65),
+        axis.text.x = element_text(size = 70),
+        axis.text.y = element_text(size = 70),
+        legend.position = "none",
+        axis.ticks.length = unit(0.1, "inch"))
+
+
+# CN #
+ggplot(data = subset(data2, Species == "CN "), 
+       aes(x = Treatment, y = TotalNoduleWeight, fill = Treatment)) +
+  geom_violin(trim = TRUE, alpha = 0.5)+
+  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
+  ylab("Nodule Biomass (g plant⁻¹)") +
+  xlab("Inoculation Treatment")+
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
+  scale_fill_manual(values = my_colors) +
+  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
+  annotate("text", x = 1, y = 0.03, label = "a", size = 25) +
+  annotate("text", x = 2, y = 0.10, label = "b", size = 25) +
+  annotate("text", x = 3, y = 0.10, label = "b", size = 25) +
+  scale_y_continuous(labels = scales::label_number(accuracy = 0.01)) +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank(),
+        panel.background = element_blank(),
+        axis.line = element_line(colour = "black"),
+        text = element_text(size = 65),
+        axis.text.x = element_text(size = 70),
+        axis.text.y = element_text(size = 70),
+        legend.position = "none",
+        axis.ticks.length = unit(0.1, "inch"))
+
+# LH #
+ggplot(data = subset(data2, Species == "LH"), 
+       aes(x = Treatment, y = TotalNoduleWeight, fill = Treatment)) +
+  geom_violin(trim = FALSE, alpha = 0.5) +
+  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
+  ylab("Nodule Biomass (g plant⁻¹)") +
+  xlab("Inoculation Treatment")+
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
+  scale_fill_manual(values = my_colors) +
+  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
+  annotate("text", x = 1, y = 0.03, label = "a", size = 25) +
+  annotate("text", x = 2, y = 0.07, label = "b", size = 25) +
+  annotate("text", x = 3, y = 0.073, label = "a", size = 25) +
+  scale_y_continuous(labels = scales::label_number(accuracy = 0.01)) +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank(),
+        panel.background = element_blank(),
+        axis.line = element_line(colour = "black"),
+        text = element_text(size = 65),
+        axis.text.x = element_text(size = 70),
+        axis.text.y = element_text(size = 70),
+        legend.position = "none",
+        axis.ticks.length = unit(0.1, "inch"))
+
+
+# PLANT-LEVEL NITROGENASE ACTIVITY #
+# BA #
+ggplot(data = subset(AvgIndArea, Species == "BA"),
+       aes(x = Treatment, y = AvgEthPPM, fill = Treatment)) +
+  geom_violin(trim = FALSE, alpha = 0.5) +
+  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
+  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
+  ylab("Plant-level nitrogenase activity (ppm)") +
+  xlab("Inoculation Treatment")+
+  scale_fill_manual(values = my_colors) +
+  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
+  annotate("text", x = 1, y = 20, label = "a", size = 25) +
+  annotate("text", x = 2, y = 160, label = "b", size = 25) +
+  annotate("text", x = 3, y = 45, label = "a", size = 25) +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank(),
+        panel.background = element_blank(),
+        axis.line = element_line(colour = "black"),
+        axis.title.y = element_text(size = 55),
+        text = element_text(size = 65),
+        axis.text.x = element_text(size = 70),
+        axis.text.y = element_text(size = 70),
+        legend.position = "none",
+        axis.ticks.length = unit(0.1, "inch"))
+
+# CN #
+ggplot(data = subset(AvgIndArea, Species == "CN "),
+       aes(x = Treatment, y = AvgEthPPM, fill = Treatment)) +
+  geom_violin(trim = FALSE, alpha = 0.5) +
+  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
+  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
+  ylab("Plant-level nitrogenase activity (ppm)") +
+  xlab("Inoculation Treatment")+
+  scale_fill_manual(values = my_colors) +
+  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
+  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
+  annotate("text", x = 1, y = 15, label = "a", size = 25) +
+  annotate("text", x = 2, y = 110, label = "b", size = 25) +
+  annotate("text", x = 3, y = 90, label = "ab", size = 25) +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank(),
+        panel.background = element_blank(),
+        axis.line = element_line(colour = "black"),
+        axis.title.y = element_text(size = 55),
+        text = element_text(size = 65),
+        axis.text.x = element_text(size = 70),
+        axis.text.y = element_text(size = 70),
+        legend.position = "none",
+        axis.ticks.length = unit(0.1, "inch"))
+
+# LH #
+ggplot(data = subset(AvgIndArea, Species == "LH"),
+       aes(x = Treatment, y = AvgEthPPM, fill = Treatment)) +
+  geom_violin(trim = TRUE, alpha = 0.5)+
+  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
+  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
+  ylab("Plant-level nitrogenase activity (ppm)") +
+  xlab("Inoculation Treatment")+
+  scale_fill_manual(values = my_colors) +
+  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
+  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
+  annotate("text", x = 1, y = 15, label = "a", size = 25) +
+  annotate("text", x = 2, y = 165, label = "b", size = 25) +
+  annotate("text", x = 3, y = 70, label = "b", size = 25) +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank(),
+        panel.background = element_blank(),
+        axis.line = element_line(colour = "black"),
+        axis.title.y = element_text(size = 55),
+        text = element_text(size = 65),
+        axis.text.x = element_text(size = 70),
+        axis.text.y = element_text(size = 70),
+        legend.position = "none",
+        axis.ticks.length = unit(0.1, "inch"))
+
+
+# BIOMASS-NORMALIZED NITROGENASE ACTIVITY #
+# BA #
+ggplot(data = subset(AvgIndArea, Species == "BA" & is.finite(EthPPM_per_g)), 
+       aes(x = Treatment, y = EthPPM_per_g, fill = Treatment)) +
+  geom_violin(trim = TRUE, alpha = 0.5) +
+  geom_jitter(width = 0.15, height = 0, shape = 21, size = 8,
+              stroke = 1, color = "black", alpha = 0.8) +
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 8,
+               fill = "black", color = "black") +
+  ylab(expression("Normalized nitrogenase activity (ppm g"^{-1}*")")) +
+  xlab("Inoculation Treatment") +
+  scale_fill_manual(values = my_colors) +
+  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) +
+  annotate("text", x = 1, y = 350, label = "a", size = 25) +
+  annotate("text", x = 2, y = 3100, label = "b", size = 25) +
+  annotate("text", x = 3, y = 2800, label = "a", size = 25) +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank(),
+        panel.background = element_blank(),
+        axis.line = element_line(colour = "black"),
+        text = element_text(size = 65),
+        axis.title.y = element_text(size = 55),
+        axis.text.x = element_text(size = 70),
+        axis.text.y = element_text(size = 70),
+        legend.position = "none",
+        axis.ticks.length = unit(0.1, "inch"))
+
+# CN #
+ggplot(data = subset(AvgIndArea, Species == "CN " & is.finite(EthPPM_per_g)), 
+       aes(x = Treatment, y = EthPPM_per_g, fill = Treatment)) +
+  geom_violin(trim = TRUE, alpha = 0.5) +
+  geom_jitter(width = 0.15, height = 0, shape = 21, size = 8,
+              stroke = 1, color = "black", alpha = 0.8) +
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 8,
+               fill = "black", color = "black") +
+  ylab(expression("Normalized nitrogenase activity (ppm g"^{-1}*")")) +
+  xlab("Inoculation Treatment") +
+  scale_fill_manual(values = my_colors) +
+  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank(),
+        panel.background = element_blank(),
+        axis.line = element_line(colour = "black"),
+        text = element_text(size = 65),
+        axis.title.y = element_text(size = 55),
+        axis.text.x = element_text(size = 70),
+        axis.text.y = element_text(size = 70),
+        legend.position = "none",
+        axis.ticks.length = unit(0.1, "inch"))
+
+# LH #
+ggplot(data = subset(AvgIndArea, Species == "LH" & is.finite(EthPPM_per_g)), 
+       aes(x = Treatment, y = EthPPM_per_g, fill = Treatment)) +
+  geom_violin(trim = TRUE, alpha = 0.5) +
+  geom_jitter(width = 0.15, height = 0, shape = 21, size = 8,
+              stroke = 1, color = "black", alpha = 0.8) +
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 8,
+               fill = "black", color = "black") +
+  ylab(expression("Normalized nitrogenase activity (ppm g"^{-1}*")")) +
+  xlab("Inoculation Treatment") +
+  scale_fill_manual(values = my_colors) +
+  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) +
+  annotate("text", x = 1, y = 1100, label = "a", size = 25) +
+  annotate("text", x = 2, y = 3300, label = "b", size = 25) +
+  annotate("text", x = 3, y = 1700, label = "b", size = 25) +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank(),
+        panel.background = element_blank(),
+        axis.line = element_line(colour = "black"),
+        text = element_text(size = 65),
+        axis.title.y = element_text(size = 55),
+        axis.text.x = element_text(size = 70),
+        axis.text.y = element_text(size = 70),
+        legend.position = "none",
+        axis.ticks.length = unit(0.1, "inch"))
+
+
+# SHOOT BIOMASS #
+# BA #
 ggplot(data = subset(data2, Species == "BA"), 
        aes(x = Treatment, y = ANPP, fill = Treatment)) +
   geom_violin(trim = FALSE, alpha = 0.5) +
@@ -447,8 +1120,7 @@ ggplot(data = subset(data2, Species == "BA"),
         legend.position = "none",
         axis.ticks.length = unit(0.1, "inch"))
 
-
-# violin #
+# CN #
 ggplot(data = subset(data2, Species == "CN "), 
        aes(x = Treatment, y = ANPP, fill = Treatment)) +
   geom_violin(trim = FALSE, alpha = 0.5) +
@@ -471,9 +1143,7 @@ ggplot(data = subset(data2, Species == "CN "),
         legend.position = "none",
         axis.ticks.length = unit(0.1, "inch"))
 
-
-
-# violin #
+# LH #
 ggplot(data = subset(data2, Species == "LH"), 
        aes(x = Treatment, y = ANPP, fill = Treatment)) +
   geom_violin(trim = FALSE, alpha = 0.5) +
@@ -497,7 +1167,8 @@ ggplot(data = subset(data2, Species == "LH"),
         axis.ticks.length = unit(0.1, "inch"))
 
 
-# violin #
+# ROOT BIOMASS #
+# BA #
 ggplot(data = subset(data2, Species == "BA"), 
        aes(x = Treatment, y = BNPP, fill = Treatment)) +
   geom_violin(trim = FALSE, alpha = 0.5) +
@@ -521,7 +1192,7 @@ ggplot(data = subset(data2, Species == "BA"),
         legend.position = "none",
         axis.ticks.length = unit(0.1, "inch"))
 
-# violin #
+# CN #
 ggplot(data = subset(data2, Species == "CN "), 
        aes(x = Treatment, y = BNPP, fill = Treatment)) +
   geom_violin(trim = FALSE, alpha = 0.5) +
@@ -544,7 +1215,7 @@ ggplot(data = subset(data2, Species == "CN "),
         legend.position = "none",
         axis.ticks.length = unit(0.1, "inch"))
 
-# violin #
+# LH #
 ggplot(data = subset(data2, Species == "LH"), 
        aes(x = Treatment, y = BNPP, fill = Treatment)) +
   geom_violin(trim = FALSE, alpha = 0.5) +
@@ -568,151 +1239,8 @@ ggplot(data = subset(data2, Species == "LH"),
         axis.ticks.length = unit(0.1, "inch"))
 
 
-# violin #
-ggplot(data = subset(data2, Species == "BA"), 
-       aes(x = Treatment, y = NoduleNumber, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
-  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  ylab("Nodule Number") +
-  xlab("Inoculation Treatment")+
-  stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
-  scale_fill_manual(values = my_colors) +
-  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
-  ylim(0,50) + 
-  annotate("text", x = 1, y = 20, label = "a", size = 25) +
-  annotate("text", x = 2, y = 48, label = "b", size = 25) +
-  annotate("text", x = 3, y = 43, label = "b", size = 25) +
-  theme(panel.grid.major = element_blank(),
-        panel.grid.minor = element_blank(),
-        panel.background = element_blank(),
-        axis.line = element_line(colour = "black"),
-        text = element_text(size = 65),
-        axis.text.x = element_text(size = 70),
-        axis.text.y = element_text(size = 70),
-        legend.position = "none",
-        axis.ticks.length = unit(0.1, "inch"))
-
-# violin #
-ggplot(data = subset(data2, Species == "CN "), 
-       aes(x = Treatment, y = NoduleNumber, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
-  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  ylab("Nodule Number") +
-  xlab("Inoculation Treatment")+
-  stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
-  scale_fill_manual(values = my_colors) +
-  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
-  annotate("text", x = 1, y = 26, label = "a", size = 25) +
-  annotate("text", x = 2, y = 105, label = "c", size = 25) +
-  annotate("text", x = 3, y = 83, label = "b", size = 25) +
-  theme(panel.grid.major = element_blank(),
-        panel.grid.minor = element_blank(),
-        panel.background = element_blank(),
-        axis.line = element_line(colour = "black"),
-        text = element_text(size = 65),
-        axis.text.x = element_text(size = 70),
-        axis.text.y = element_text(size = 70),
-        legend.position = "none",
-        axis.ticks.length = unit(0.1, "inch"))
-
-# violin #
-ggplot(data = subset(data2, Species == "LH"), 
-       aes(x = Treatment, y = NoduleNumber, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
-  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  ylab("Nodule Number") +
-  xlab("Inoculation Treatment")+
-  stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
-  scale_fill_manual(values = my_colors) +
-  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
-  annotate("text", x = 1, y = 27, label = "a", size = 25) +
-  annotate("text", x = 2, y = 52, label = "c", size = 25) +
-  annotate("text", x = 3, y = 55, label = "b", size = 25) +
-  coord_cartesian(ylim = c(0,60)) +
-  theme(panel.grid.major = element_blank(),
-        panel.grid.minor = element_blank(),
-        panel.background = element_blank(),
-        axis.line = element_line(colour = "black"),
-        text = element_text(size = 65),
-        axis.text.x = element_text(size = 70),
-        axis.text.y = element_text(size = 70),
-        legend.position = "none",
-        axis.ticks.length = unit(0.1, "inch"))
-
-# violin #
-ggplot(data = subset(data2, Species == "BA"), 
-       aes(x = Treatment, y = TotalNoduleWeight, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
-  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  ylab("Nodule Biomass (g)") +
-  xlab("Inoculation Treatment")+
-  stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
-  scale_fill_manual(values = my_colors) +
-  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
-  annotate("text", x = 1, y = 0.06, label = "b", size = 25) +
-  annotate("text", x = 2, y = 0.09, label = "b", size = 25) +
-  annotate("text", x = 3, y = 0.045, label = "a", size = 25) +
-  scale_y_continuous(labels = scales::label_number(accuracy = 0.01)) +
-  theme(panel.grid.major = element_blank(),
-        panel.grid.minor = element_blank(),
-        panel.background = element_blank(),
-        axis.line = element_line(colour = "black"),
-        text = element_text(size = 65),
-        axis.text.x = element_text(size = 70),
-        axis.text.y = element_text(size = 70),
-        legend.position = "none",
-        axis.ticks.length = unit(0.1, "inch"))
-
-
-# violin #
-ggplot(data = subset(data2, Species == "CN "), 
-       aes(x = Treatment, y = TotalNoduleWeight, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
-  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  ylab("Nodule Biomass (g)") +
-  xlab("Inoculation Treatment")+
-  stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
-  scale_fill_manual(values = my_colors) +
-  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
-  annotate("text", x = 1, y = 0.03, label = "a", size = 25) +
-  annotate("text", x = 2, y = 0.10, label = "b", size = 25) +
-  annotate("text", x = 3, y = 0.10, label = "b", size = 25) +
-  scale_y_continuous(labels = scales::label_number(accuracy = 0.01)) +
-  theme(panel.grid.major = element_blank(),
-        panel.grid.minor = element_blank(),
-        panel.background = element_blank(),
-        axis.line = element_line(colour = "black"),
-        text = element_text(size = 65),
-        axis.text.x = element_text(size = 70),
-        axis.text.y = element_text(size = 70),
-        legend.position = "none",
-        axis.ticks.length = unit(0.1, "inch"))
-
-# violin #
-ggplot(data = subset(data2, Species == "LH"), 
-       aes(x = Treatment, y = TotalNoduleWeight, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
-  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  ylab("Nodule Biomass (g)") +
-  xlab("Inoculation Treatment")+
-  stat_summary(fun = mean, geom = "point", shape = 23, size = 8, fill = "black") + # mean
-  scale_fill_manual(values = my_colors) +
-  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
-  annotate("text", x = 1, y = 0.03, label = "a", size = 25) +
-  annotate("text", x = 2, y = 0.07, label = "c", size = 25) +
-  annotate("text", x = 3, y = 0.073, label = "b", size = 25) +
-  scale_y_continuous(labels = scales::label_number(accuracy = 0.01)) +
-  theme(panel.grid.major = element_blank(),
-        panel.grid.minor = element_blank(),
-        panel.background = element_blank(),
-        axis.line = element_line(colour = "black"),
-        text = element_text(size = 65),
-        axis.text.x = element_text(size = 70),
-        axis.text.y = element_text(size = 70),
-        legend.position = "none",
-        axis.ticks.length = unit(0.1, "inch"))
-
-# violin #
+# SOIL NITRATE #
+# BA #
 ggplot(data = subset(data2, Species == "BA" & !is.na(Soil_NO3)), 
        aes(x = Treatment, y = Soil_NO3, fill = Treatment)) +
   geom_violin(trim = FALSE, alpha = 0.5) +
@@ -738,8 +1266,7 @@ ggplot(data = subset(data2, Species == "BA" & !is.na(Soil_NO3)),
         legend.position = "none",
         axis.ticks.length = unit(0.1, "inch"))
 
-
-# violin #
+# CN #
 ggplot(data = subset(data2, Species == "CN " & !is.na(Soil_NO3)), 
        aes(x = Treatment, y = Soil_NO3, fill = Treatment)) +
   geom_violin(trim = FALSE, alpha = 0.5) +
@@ -765,7 +1292,7 @@ ggplot(data = subset(data2, Species == "CN " & !is.na(Soil_NO3)),
         legend.position = "none",
         axis.ticks.length = unit(0.1, "inch"))
 
-# violin #
+# LH #
 ggplot(data = subset(data2, Species == "LH" & !is.na(Soil_NO3)), 
        aes(x = Treatment, y = Soil_NO3, fill = Treatment)) +
   geom_violin(trim = FALSE, alpha = 0.5) +
@@ -792,7 +1319,8 @@ ggplot(data = subset(data2, Species == "LH" & !is.na(Soil_NO3)),
         axis.ticks.length = unit(0.1, "inch"))
 
 
-# violin #
+# SOIL AMMONIUM #
+# BA #
 ggplot(data = subset(data2, Species == "BA" & !is.na(Soil_NH4)), 
        aes(x = Treatment, y = Soil_NH4, fill = Treatment)) +
   geom_violin(trim = FALSE, alpha = 0.5) +
@@ -820,7 +1348,7 @@ ggplot(data = subset(data2, Species == "BA" & !is.na(Soil_NH4)),
         legend.position = "none",
         axis.ticks.length = unit(0.1, "inch"))
 
-# violin #
+# CN #
 ggplot(data = subset(data2, Species == "CN " & !is.na(Soil_NH4)), 
        aes(x = Treatment, y = Soil_NH4, fill = Treatment)) +
   geom_violin(trim = FALSE, alpha = 0.5) +
@@ -846,7 +1374,7 @@ ggplot(data = subset(data2, Species == "CN " & !is.na(Soil_NH4)),
         legend.position = "none",
         axis.ticks.length = unit(0.1, "inch"))
 
-# violin #
+# LH #
 ggplot(data = subset(data2, Species == "LH" & !is.na(Soil_NH4)), 
        aes(x = Treatment, y = Soil_NH4, fill = Treatment)) +
   geom_violin(trim = FALSE, alpha = 0.5) +
@@ -870,7 +1398,8 @@ ggplot(data = subset(data2, Species == "LH" & !is.na(Soil_NH4)),
         axis.ticks.length = unit(0.1, "inch"))
 
 
-# violin #
+# LEAF TISSUE NITROGEN CONCENTRATION #
+# BA #
 ggplot(data = subset(data2, Species == "BA"), 
        aes(x = Treatment, y = PercN, fill = Treatment)) +
   geom_violin(trim = FALSE, alpha = 0.5) +
@@ -895,7 +1424,7 @@ ggplot(data = subset(data2, Species == "BA"),
         legend.position = "none",
         axis.ticks.length = unit(0.1, "inch"))
 
-# violin #
+# CN #
 ggplot(data = subset(data2, Species == "CN "), 
        aes(x = Treatment, y = PercN, fill = Treatment)) +
   geom_violin(trim = FALSE, alpha = 0.5) +
@@ -918,7 +1447,8 @@ ggplot(data = subset(data2, Species == "CN "),
         axis.text.y = element_text(size = 70),
         legend.position = "none",
         axis.ticks.length = unit(0.1, "inch"))
-# violin #
+
+# LH #
 ggplot(data = subset(data2, Species == "LH"), 
        aes(x = Treatment, y = PercN, fill = Treatment)) +
   geom_violin(trim = FALSE, alpha = 0.5) +
@@ -942,7 +1472,9 @@ ggplot(data = subset(data2, Species == "LH"),
         legend.position = "none",
         axis.ticks.length = unit(0.1, "inch"))
 
-# violin #
+
+# SHOOT:ROOT RATIO #
+# BA #
 ggplot(data = subset(data2, Species == "BA"), 
        aes(x = Treatment, y = ANPP_BNPP_ratio, fill = Treatment)) +
   geom_violin(trim = FALSE, alpha = 0.5) +
@@ -967,6 +1499,7 @@ ggplot(data = subset(data2, Species == "BA"),
         legend.position = "none",
         axis.ticks.length = unit(0.1, "inch"))
 
+# CN #
 ggplot(data = subset(data2, Species == "CN "), 
        aes(x = Treatment, y = ANPP_BNPP_ratio, fill = Treatment)) +
   geom_violin(trim = FALSE, alpha = 0.5) +
@@ -990,6 +1523,7 @@ ggplot(data = subset(data2, Species == "CN "),
         legend.position = "none",
         axis.ticks.length = unit(0.1, "inch"))
 
+# LH #
 ggplot(data = subset(data2, Species == "LH"), 
        aes(x = Treatment, y = ANPP_BNPP_ratio, fill = Treatment)) +
   geom_violin(trim = FALSE, alpha = 0.5) +
@@ -1009,344 +1543,3 @@ ggplot(data = subset(data2, Species == "LH"),
         axis.text.y = element_text(size = 70),
         legend.position = "none",
         axis.ticks.length = unit(0.1, "inch"))
-#######################################################
-
-Summary_Table2 <- AvgIndArea %>%
-  group_by(Treatment, Species) %>%
-  summarise(mean_Eth = mean(AvgEthArea, na.rm = TRUE),
-          median_Eth = median(AvgEthArea, na.rm = TRUE),
-          n_Eth = sum(!is.na(AvgEthArea)),
-          se_Eth = sd(AvgEthArea, na.rm = TRUE) / sqrt(n_Eth))
-
-
-
-hist(AvgIndArea$AvgEthPPM)
-res_EthPPM <- aov(log1p(AvgEthPPM) ~ Treatment*Species, data=AvgIndArea)
-
-resEthPPM <- residuals(res_EthPPM, type="pearson")
-plot(resEthPPM)
-shapiro.test(residuals(res_EthPPM))
-leveneTest(log1p(AvgEthPPM) ~ Treatment*Species, data = AvgIndArea)
-
-
-summary(res_EthPPM)
-EthPPM_emm <- emmeans(res_EthPPM, ~ Treatment, adjust="BH") 
-pairs(EthPPM_emm)
-
-
-
-# violin #
-ggplot(data = AvgIndArea, 
-       aes(x = Treatment, y = AvgEthPPM, fill = Treatment)) +
-  geom_violin(trim = FALSE, alpha = 0.5) +
-  geom_jitter(width = 0.15,shape = 21,size = 8,stroke = 1,color = "black",alpha = 0.8) +
-  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
-  ylab("Nitrogenase Activiy (Ethylene, ppm)") +
-  xlab("Inoculation Treatment")+
-  scale_fill_manual(values = my_colors) +
-  scale_x_discrete(labels = c("Control", "Host", expression(italic(Vigna)))) + 
-  stat_summary(fun = mean,geom = "point",shape = 23,size = 8,fill = "black",color = "black") +
-  annotate("text", x = 1, y = 15, label = "a", size = 25) +
-  annotate("text", x = 2, y = 160, label = "c", size = 25) +
-  annotate("text", x = 3, y = 95, label = "b", size = 25) +
-  theme(panel.grid.major = element_blank(),
-        panel.grid.minor = element_blank(),
-        panel.background = element_blank(),
-        axis.line = element_line(colour = "black"),
-        text = element_text(size = 65),
-        axis.text.x = element_text(size = 70),
-        axis.text.y = element_text(size = 70),
-        legend.position = "none",
-        axis.ticks.length = unit(0.1, "inch"))
-
-
-
-#########################################################################
-# OLD GRAPHS #
-
-ggplot(data=barGraphStats(data=subset(data2, Species=="BA"),variable="ANPP",byFactorNames=c("Treatment")), aes(x=Treatment, y=mean, fill=Treatment)) +
-  geom_bar(stat='identity', width=0.75) +
-  geom_errorbar(aes(ymin=mean-se, ymax=mean+se), width=0.2, size=1, position=position_dodge(0.9)) +
-  ylab("Shoot Biomass (g)") +
-  xlab("Treatment") +
-  annotate("text", x = 1, y = 0.075, label = "a", size=25) +
-  annotate("text", x = 2, y = 0.125, label = "b", size=25) +
-  annotate("text", x = 3, y = 0.095, label = "c", size=25) +
-  scale_fill_manual(values = c("#704020", "#8B8C64", "#d17200")) +
-  scale_x_discrete(labels=c("Control", "Native Strain", "Restoration Strain")) +
-  theme(panel.grid.major = element_blank(), panel.grid.minor = element_blank(),
-        panel.background = element_blank(), axis.line = element_line(colour = "black"),
-        text = element_text(size = 50),axis.text.x=element_text(size = 40), 
-        legend.position="none",axis.text.y=element_text(size = 50),axis.ticks.length=unit(0.1,"inch"))
-# 1600 x 1600 #
-
-ggplot(data=barGraphStats(data=subset(data2, Species=="CN "),variable="ANPP",byFactorNames=c("Treatment")), aes(x=Treatment, y=mean, fill=Treatment)) +
-  geom_bar(stat='identity', width=0.75) +
-  geom_errorbar(aes(ymin=mean-se, ymax=mean+se), width=0.2, size=1, position=position_dodge(0.9)) +
-  ylab("Shoot Biomass (g)") +
-  xlab("Treatment") +
-  scale_y_continuous(breaks = c(0.00, 0.03, 0.06, 0.09)) + 
-  annotate("text", x = 1, y = 0.04, label = "a", size=25) +
-  annotate("text", x = 2, y = 0.10, label = "b", size=25) +
-  annotate("text", x = 3, y = 0.10, label = "b", size=25) +
-  scale_fill_manual(values = c("#704020", "#8B8C64", "#d17200")) +
-  scale_x_discrete(labels=c("Control", "Native Strain", "Restoration Strain")) +
-  theme(panel.grid.major = element_blank(), panel.grid.minor = element_blank(),
-        panel.background = element_blank(), axis.line = element_line(colour = "black"),
-        text = element_text(size = 50),axis.text.x=element_text(size = 40), 
-        legend.position="none",axis.text.y=element_text(size = 50),axis.ticks.length=unit(0.1,"inch"))
-# 1600 x 1600 #
-
-ggplot(data=barGraphStats(data=subset(data2, Species=="LH"),variable="ANPP",byFactorNames=c("Treatment")), aes(x=Treatment, y=mean, fill=Treatment)) +
-  geom_bar(stat='identity', width=0.75) +
-  geom_errorbar(aes(ymin=mean-se, ymax=mean+se), width=0.2, size=1, position=position_dodge(0.9)) +
-  ylab("Shoot Biomass (g)") +
-  xlab("Treatment") +
-  scale_y_continuous(breaks = c(0.00, 0.03, 0.06, 0.09)) + 
-  annotate("text", x = 1, y = 0.042, label = "a", size=25) +
-  annotate("text", x = 2, y = 0.105, label = "b", size=25) +
-  annotate("text", x = 3, y = 0.09, label = "c", size=25) +
-  scale_fill_manual(values = c("#704020", "#8B8C64", "#d17200")) +
-  scale_x_discrete(labels=c("Control", "Native Strain", "Restoration Strain")) +
-  theme(panel.grid.major = element_blank(), panel.grid.minor = element_blank(),
-        panel.background = element_blank(), axis.line = element_line(colour = "black"),
-        text = element_text(size = 50),axis.text.x=element_text(size = 40), 
-        legend.position="none",axis.text.y=element_text(size = 50),axis.ticks.length=unit(0.1,"inch"))
-# 1600 x 1600 #
-
-ggplot(data=barGraphStats(data=subset(data2, Species=="BA"),variable="NoduleNumber",byFactorNames=c("Treatment")), aes(x=Treatment, y=mean, fill=Treatment)) +
-  geom_bar(stat='identity', width=0.75) +
-  geom_errorbar(aes(ymin=mean-se, ymax=mean+se), width=0.2, size=1, position=position_dodge(0.9)) +
-  ylab("Nodule Number") +
-  xlab("Treatment") +
-  scale_y_continuous(breaks = c(0, 4, 8, 12)) + 
-  annotate("text", x = 1, y = 2, label = "a", size=25) +
-  annotate("text", x = 2, y = 13, label = "b", size=25) +
-  annotate("text", x = 3, y = 11, label = "b", size=25) +
-  scale_fill_manual(values = c("#704020", "#8B8C64", "#d17200")) +
-  scale_x_discrete(labels=c("Control", "Native Strain", "Restoration Strain")) +
-  theme(panel.grid.major = element_blank(), panel.grid.minor = element_blank(),
-        panel.background = element_blank(), axis.line = element_line(colour = "black"),
-        text = element_text(size = 50),axis.text.x=element_text(size = 40), 
-        legend.position="none",axis.text.y=element_text(size = 50),axis.ticks.length=unit(0.1,"inch"))
-# 1600 x 1600 #
-
-ggplot(data=barGraphStats(data=subset(data2, Species=="CN "),variable="NoduleNumber",byFactorNames=c("Treatment")), aes(x=Treatment, y=mean, fill=Treatment)) +
-  geom_bar(stat='identity', width=0.75) +
-  geom_errorbar(aes(ymin=mean-se, ymax=mean+se), width=0.2, size=1, position=position_dodge(0.9)) +
-  ylab("Nodule Number") +
-  xlab("Treatment") +
-  ylim(0, 51) +
-  annotate("text", x = 1, y = 6, label = "a", size=25) +
-  annotate("text", x = 2, y = 48, label = "b", size=25) +
-  annotate("text", x = 3, y = 38, label = "c", size=25) +
-  scale_fill_manual(values = c("#704020", "#8B8C64", "#d17200")) +
-  scale_x_discrete(labels=c("Control", "Native Strain", "Restoration Strain")) +
-  theme(panel.grid.major = element_blank(), panel.grid.minor = element_blank(),
-        panel.background = element_blank(), axis.line = element_line(colour = "black"),
-        text = element_text(size = 50),axis.text.x=element_text(size = 40), 
-        legend.position="none",axis.text.y=element_text(size = 50),axis.ticks.length=unit(0.1,"inch"))
-# 1600 x 1600 #
-
-ggplot(data=barGraphStats(data=subset(data2, Species=="LH"),variable="NoduleNumber",byFactorNames=c("Treatment")), aes(x=Treatment, y=mean, fill=Treatment)) +
-  geom_bar(stat='identity', width=0.75) +
-  geom_errorbar(aes(ymin=mean-se, ymax=mean+se), width=0.2, size=1, position=position_dodge(0.9)) +
-  ylab("Nodule Number") +
-  xlab("Treatment") +
-  ylim(0,15) +
-  annotate("text", x = 1, y = 3, label = "a", size=25) +
-  annotate("text", x = 2, y = 14, label = "b", size=25) +
-  annotate("text", x = 3, y = 12, label = "c", size=25) +
-  scale_fill_manual(values = c("#704020", "#8B8C64", "#d17200")) +
-  scale_x_discrete(labels=c("Control", "Native Strain", "Restoration Strain")) +
-  theme(panel.grid.major = element_blank(), panel.grid.minor = element_blank(),
-        panel.background = element_blank(), axis.line = element_line(colour = "black"),
-        text = element_text(size = 50),axis.text.x=element_text(size = 40), 
-        legend.position="none",axis.text.y=element_text(size = 50),axis.ticks.length=unit(0.1,"inch"))
-# 1600 x 1600 #
-
-ggplot(data=barGraphStats(data=subset(data2, Species=="BA"),variable="TotalNoduleWeight",byFactorNames=c("Treatment")), aes(x=Treatment, y=mean, fill=Treatment)) +
-  geom_bar(stat='identity', width=0.75) +
-  geom_errorbar(aes(ymin=mean-se, ymax=mean+se), width=0.2, size=1, position=position_dodge(0.9)) +
-  ylab("Total Nodule Weight (g)") +
-  xlab("Treatment") +
-  ylim(0.00,0.03) + 
-  annotate("text", x = 1, y = 0.026, label = "a", size=25) +
-  annotate("text", x = 2, y = 0.028, label = "a", size=25) +
-  annotate("text", x = 3, y = 0.015, label = "b", size=25) +
-  scale_fill_manual(values = c("#704020", "#8B8C64", "#d17200")) +
-  scale_x_discrete(labels=c("Control", "Native Strain", "Restoration Strain")) +
-  theme(panel.grid.major = element_blank(), panel.grid.minor = element_blank(),
-        panel.background = element_blank(), axis.line = element_line(colour = "black"),
-        text = element_text(size = 50),axis.text.x=element_text(size = 40), 
-        legend.position="none",axis.text.y=element_text(size = 50),axis.ticks.length=unit(0.1,"inch"))
-# 1600 x 1600 #
-
-ggplot(data=barGraphStats(data=subset(data2, Species=="CN "),variable="TotalNoduleWeight",byFactorNames=c("Treatment")), aes(x=Treatment, y=mean, fill=Treatment)) +
-  geom_bar(stat='identity', width=0.75) +
-  geom_errorbar(aes(ymin=mean-se, ymax=mean+se), width=0.2, size=1, position=position_dodge(0.9)) +
-  ylab("Total Nodule Weight (g)") +
-  xlab("Treatment") +
-  ylim(0.00,0.04) + 
-  annotate("text", x = 1, y = 0.013, label = "a", size=25) +
-  annotate("text", x = 2, y = 0.032, label = "b", size=25) +
-  annotate("text", x = 3, y = 0.033, label = "b", size=25) +
-  scale_fill_manual(values = c("#704020", "#8B8C64", "#d17200")) +
-  scale_x_discrete(labels=c("Control", "Native Strain", "Restoration Strain")) +
-  theme(panel.grid.major = element_blank(), panel.grid.minor = element_blank(),
-        panel.background = element_blank(), axis.line = element_line(colour = "black"),
-        text = element_text(size = 50),axis.text.x=element_text(size = 40), 
-        legend.position="none",axis.text.y=element_text(size = 50),axis.ticks.length=unit(0.1,"inch"))
-# 1600 x 1600 #
-
-ggplot(data=barGraphStats(data=subset(data2, Species=="LH"),variable="TotalNoduleWeight",byFactorNames=c("Treatment")), aes(x=Treatment, y=mean, fill=Treatment)) +
-  geom_bar(stat='identity', width=0.75) +
-  geom_errorbar(aes(ymin=mean-se, ymax=mean+se), width=0.2, size=1, position=position_dodge(0.9)) +
-  ylab("Total Nodule Weight (g)") +
-  xlab("Treatment") +
-  ylim(0.00,0.03) + 
-  annotate("text", x = 1, y = 0.013, label = "a", size=25) +
-  annotate("text", x = 2, y = 0.023, label = "b", size=25) +
-  annotate("text", x = 3, y = 0.018, label = "a", size=25) +
-  scale_fill_manual(values = c("#704020", "#8B8C64", "#d17200")) +
-  scale_x_discrete(labels=c("Control", "Native Strain", "Restoration Strain")) +
-  theme(panel.grid.major = element_blank(), panel.grid.minor = element_blank(),
-        panel.background = element_blank(), axis.line = element_line(colour = "black"),
-        text = element_text(size = 50),axis.text.x=element_text(size = 40), 
-        legend.position="none",axis.text.y=element_text(size = 50),axis.ticks.length=unit(0.1,"inch"))
-# 1600 x 1600 #
-
-ggplot(data=barGraphStats(data=subset(BiomassSoilN, Species=="BA"),variable="Soil_NO3",byFactorNames=c("Treatment")), aes(x=Treatment, y=mean, fill=Treatment)) +
-  geom_bar(stat='identity', width=0.75) +
-  geom_errorbar(aes(ymin=mean-se, ymax=mean+se), width=0.2, size=1, position=position_dodge(0.9)) +
-  ylab("Soil Nitrate (ppm)") +
-  xlab("Treatment") +
-  ylim(0.0, 0.65) + 
-  annotate("text", x = 1, y = 0.25, label = "a", size=25) +
-  annotate("text", x = 2, y = 0.58, label = "b", size=25) +
-  annotate("text", x = 3, y = 0.62, label = "b", size=25) +
-  scale_fill_manual(values = c("#704020", "#8B8C64", "#d17200")) +
-  scale_x_discrete(labels=c("Control", "Native Strain", "Restoration Strain")) +
-  theme(panel.grid.major = element_blank(), panel.grid.minor = element_blank(),
-        panel.background = element_blank(), axis.line = element_line(colour = "black"),
-        text = element_text(size = 50),axis.text.x=element_text(size = 40), 
-        legend.position="none",axis.text.y=element_text(size = 50),axis.ticks.length=unit(0.1,"inch"))
-# 1600 x 1600 #
-
-ggplot(data=barGraphStats(data=subset(BiomassSoilN, Species=="CN "),variable="Soil_NO3",byFactorNames=c("Treatment")), aes(x=Treatment, y=mean, fill=Treatment)) +
-  geom_bar(stat='identity', width=0.75) +
-  geom_errorbar(aes(ymin=mean-se, ymax=mean+se), width=0.2, size=1, position=position_dodge(0.9)) +
-  ylab("Soil Nitrate (ppm)") +
-  xlab("Treatment") +
-  ylim(0.0, 0.65) + 
-  annotate("text", x = 1, y = 0.21, label = "a", size=25) +
-  annotate("text", x = 2, y = 0.60, label = "b", size=25) +
-  annotate("text", x = 3, y = 0.605, label = "b", size=25) +
-  scale_fill_manual(values = c("#704020", "#8B8C64", "#d17200")) +
-  scale_x_discrete(labels=c("Control", "Native Strain", "Restoration Strain")) +
-  theme(panel.grid.major = element_blank(), panel.grid.minor = element_blank(),
-        panel.background = element_blank(), axis.line = element_line(colour = "black"),
-        text = element_text(size = 50),axis.text.x=element_text(size = 40), 
-        legend.position="none",axis.text.y=element_text(size = 50),axis.ticks.length=unit(0.1,"inch"))
-# 1600 x 1600 #
-
-ggplot(data=barGraphStats(data=subset(BiomassSoilN, Species=="LH"),variable="Soil_NO3",byFactorNames=c("Treatment")), aes(x=Treatment, y=mean, fill=Treatment)) +
-  geom_bar(stat='identity', width=0.75) +
-  geom_errorbar(aes(ymin=mean-se, ymax=mean+se), width=0.2, size=1, position=position_dodge(0.9)) +
-  ylab("Soil Nitrate (ppm)") +
-  xlab("Treatment") +
-  ylim(0.0, 0.65) + 
-  annotate("text", x = 1, y = 0.33, label = "a", size=25) +
-  annotate("text", x = 2, y = 0.59, label = "b", size=25) +
-  annotate("text", x = 3, y = 0.64, label = "b", size=25) +
-  scale_fill_manual(values = c("#704020", "#8B8C64", "#d17200")) +
-  scale_x_discrete(labels=c("Control", "Native Strain", "Restoration Strain")) +
-  theme(panel.grid.major = element_blank(), panel.grid.minor = element_blank(),
-        panel.background = element_blank(), axis.line = element_line(colour = "black"),
-        text = element_text(size = 50),axis.text.x=element_text(size = 40), 
-        legend.position="none",axis.text.y=element_text(size = 50),axis.ticks.length=unit(0.1,"inch"))
-# 1600 x 1600 #
-
-ggplot(data=barGraphStats(data=BiomassSoilN, variable="Soil_NH4",byFactorNames=c("Treatment")), aes(x=Treatment, y=mean, fill=Treatment)) +
-  geom_bar(stat='identity', width=0.75) +
-  geom_errorbar(aes(ymin=mean-se, ymax=mean+se), width=0.2, size=1, position=position_dodge(0.9)) +
-  ylab("Soil Ammonium (ppm)") +
-  xlab("Treatment") +
-  annotate("text", x = 1, y = 0.24, label = "a", size=25) +
-  annotate("text", x = 2, y = 0.59, label = "a", size=25) +
-  annotate("text", x = 3, y = 0.62, label = "b", size=25) +
-  scale_fill_manual(values = c("#704020", "#8B8C64", "#d17200")) +
-  scale_x_discrete(labels=c("Control", "Native Strain", "Restoration Strain")) +
-  theme(panel.grid.major = element_blank(), panel.grid.minor = element_blank(),
-        panel.background = element_blank(), axis.line = element_line(colour = "black"),
-        text = element_text(size = 50),axis.text.x=element_text(size = 40), 
-        legend.position="none",axis.text.y=element_text(size = 50),axis.ticks.length=unit(0.1,"inch"))
-# 1600 x 1600 #
-
-ggplot(data=barGraphStats(data=subset(BiomassSoilLeafN, Species=="BA"),variable="PercN",byFactorNames=c("Treatment")), aes(x=Treatment, y=mean, fill=Treatment)) +
-  geom_bar(stat='identity', width=0.75) +
-  geom_errorbar(aes(ymin=mean-se, ymax=mean+se), width=0.2, size=1, position=position_dodge(0.9)) +
-  ylab("Leaf Nitrogen (%)") +
-  xlab("Treatment") +
-  ylim(0,3) +
-  annotate("text", x = 1, y = 1.6, label = "a", size=25) +
-  annotate("text", x = 2, y = 2.9, label = "b", size=25) +
-  annotate("text", x = 3, y = 3.0, label = "b", size=25) +
-  scale_fill_manual(values = c("#704020", "#8B8C64", "#d17200")) +
-  scale_x_discrete(labels=c("Control", "Native Strain", "Restoration Strain")) +
-  theme(panel.grid.major = element_blank(), panel.grid.minor = element_blank(),
-        panel.background = element_blank(), axis.line = element_line(colour = "black"),
-        text = element_text(size = 50),axis.text.x=element_text(size = 40), 
-        legend.position="none",axis.text.y=element_text(size = 50),axis.ticks.length=unit(0.1,"inch"))
-# 1600 x 1600 #
-
-ggplot(data=barGraphStats(data=subset(BiomassSoilLeafN, Species=="CN "),variable="PercN",byFactorNames=c("Treatment")), aes(x=Treatment, y=mean, fill=Treatment)) +
-  geom_bar(stat='identity', width=0.75) +
-  geom_errorbar(aes(ymin=mean-se, ymax=mean+se), width=0.2, size=1, position=position_dodge(0.9)) +
-  ylab("Leaf Nitrogen (%)") +
-  xlab("Treatment") +
-  annotate("text", x = 1, y = 2.3, label = "a", size=25) +
-  annotate("text", x = 2, y = 3.8, label = "b", size=25) +
-  annotate("text", x = 3, y = 3.5, label = "c", size=25) +
-  scale_fill_manual(values = c("#704020", "#8B8C64", "#d17200")) +
-  scale_x_discrete(labels=c("Control", "Native Strain", "Restoration Strain")) +
-  theme(panel.grid.major = element_blank(), panel.grid.minor = element_blank(),
-        panel.background = element_blank(), axis.line = element_line(colour = "black"),
-        text = element_text(size = 50),axis.text.x=element_text(size = 40), 
-        legend.position="none",axis.text.y=element_text(size = 50),axis.ticks.length=unit(0.1,"inch"))
-# 1600 x 1600 #
-
-ggplot(data=barGraphStats(data=subset(BiomassSoilLeafN, Species=="LH"),variable="PercN",byFactorNames=c("Treatment")), aes(x=Treatment, y=mean, fill=Treatment)) +
-  geom_bar(stat='identity', width=0.75) +
-  geom_errorbar(aes(ymin=mean-se, ymax=mean+se), width=0.2, size=1, position=position_dodge(0.9)) +
-  ylab("Leaf Nitrogen (%)") +
-  xlab("Treatment") +
-  ylim(0,3) +
-  annotate("text", x = 1, y = 1.6, label = "a", size=25) +
-  annotate("text", x = 2, y = 2.2, label = "b", size=25) +
-  annotate("text", x = 3, y = 2.2, label = "b", size=25) +
-  scale_fill_manual(values = c("#704020", "#8B8C64", "#d17200")) +
-  scale_x_discrete(labels=c("Control", "Native Strain", "Restoration Strain")) +
-  theme(panel.grid.major = element_blank(), panel.grid.minor = element_blank(),
-        panel.background = element_blank(), axis.line = element_line(colour = "black"),
-        text = element_text(size = 50),axis.text.x=element_text(size = 40), 
-        legend.position="none",axis.text.y=element_text(size = 50),axis.ticks.length=unit(0.1,"inch"))
-# 1600 x 1600 #
-
-ggplot(data=barGraphStats(data=AvgIndArea, variable="AvgEthPPM",byFactorNames=c("Treatment")),
-       aes(x=Treatment, y=mean, fill=Treatment)) +
-  geom_bar(stat='identity', position="dodge", width=0.75) +
-  geom_errorbar(aes(ymin=mean-se, ymax=mean+se), width=0.2, size=1, position=position_dodge(0.9)) +
-  ylab("Ethylene Produced (ppm)") +
-  xlab("Treatment") +
-  ylim(0,15) +
-  annotate("text", x = 1, y = 2, label = "a", size=25) +
-  annotate("text", x = 2, y = 15, label = "b", size=25) +
-  annotate("text", x = 3, y = 9, label = "c", size=25) +
-  scale_fill_manual(values = c("#704020", "#8B8C64", "#d17200")) +
-  scale_x_discrete(labels=c("Control", "Typical Native Strain", "Restoration Strain")) +
-  theme(panel.grid.major = element_blank(), panel.grid.minor = element_blank(),
-        panel.background = element_blank(), axis.line = element_line(colour = "black"),
-        text = element_text(size = 40),axis.text.x=element_text(size = 30), legend.position="none",
-        axis.text.y=element_text(size = 40))
-# 1400 x 1400 #
